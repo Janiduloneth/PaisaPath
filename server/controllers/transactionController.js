@@ -1,33 +1,54 @@
 
+import mongoose from 'mongoose';
 import Transaction from '../models/Transaction.js';
 
 // Create Transaction
 export const createTransaction = async (req, res) => {
   try {
-    const transaction = await Transaction.create(req.body);
+    const {
+      name,
+      amount,
+      category,
+      type,
+      date,
+      description,
+    } = req.body;
 
-    res.status(201).json({
+    const transaction = await Transaction.create({
+      user: req.user._id,
+      name,
+      amount,
+      category,
+      type,
+      date,
+      description,
+    });
+
+    return res.status(201).json({
       success: true,
       message: 'Transaction created successfully',
       data: transaction,
     });
   } catch (error) {
-    res.status(400).json({
+    console.error('CREATE TRANSACTION ERROR:', error);
+
+    return res.status(400).json({
       success: false,
       message: error.message,
     });
   }
 };
 
-
 // Get All Transactions
 export const getTransactions = async (req, res) => {
   try {
-    const transactions = await Transaction.find().sort({
+    const transactions = await Transaction.find({
+      user: req.user._id,
+    }).sort({
       date: -1,
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       count: transactions.length,
       data: transactions,
@@ -35,34 +56,45 @@ export const getTransactions = async (req, res) => {
   } catch (error) {
     console.error('GET TRANSACTIONS ERROR:', error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Failed to retrieve transactions.',
     });
   }
 };
 
-
 // Get Single Transaction
 export const getTransactionById = async (req, res) => {
   try {
-    const transaction = await Transaction.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid transaction ID.',
+      });
+    }
+
+    const transaction = await Transaction.findOne({
+      _id: req.params.id,
+      user: req.user._id,
+    });
 
     if (!transaction) {
       return res.status(404).json({
         success: false,
-        message: 'Transaction not found',
+        message: 'Transaction not found.',
       });
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       data: transaction,
     });
   } catch (error) {
-    res.status(400).json({
+    console.error('GET SINGLE TRANSACTION ERROR:', error);
+
+    return res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Failed to retrieve transaction.',
     });
   }
 };
@@ -70,9 +102,35 @@ export const getTransactionById = async (req, res) => {
 // Update Transaction
 export const updateTransaction = async (req, res) => {
   try {
-    const transaction = await Transaction.findByIdAndUpdate(
-      req.params.id,
-      req.body,
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid transaction ID.',
+      });
+    }
+
+    const {
+      name,
+      amount,
+      category,
+      type,
+      date,
+      description,
+    } = req.body;
+
+    const transaction = await Transaction.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        user: req.user._id,
+      },
+      {
+        name,
+        amount,
+        category,
+        type,
+        date,
+        description,
+      },
       {
         new: true,
         runValidators: true,
@@ -82,17 +140,19 @@ export const updateTransaction = async (req, res) => {
     if (!transaction) {
       return res.status(404).json({
         success: false,
-        message: 'Transaction not found',
+        message: 'Transaction not found.',
       });
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: 'Transaction updated successfully',
       data: transaction,
     });
   } catch (error) {
-    res.status(400).json({
+    console.error('UPDATE TRANSACTION ERROR:', error);
+
+    return res.status(400).json({
       success: false,
       message: error.message,
     });
@@ -102,25 +162,35 @@ export const updateTransaction = async (req, res) => {
 // Delete Transaction
 export const deleteTransaction = async (req, res) => {
   try {
-    const transaction = await Transaction.findByIdAndDelete(
-      req.params.id
-    );
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid transaction ID.',
+      });
+    }
+
+    const transaction = await Transaction.findOneAndDelete({
+      _id: req.params.id,
+      user: req.user._id,
+    });
 
     if (!transaction) {
       return res.status(404).json({
         success: false,
-        message: 'Transaction not found',
+        message: 'Transaction not found.',
       });
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: 'Transaction deleted successfully',
     });
   } catch (error) {
-    res.status(400).json({
+    console.error('DELETE TRANSACTION ERROR:', error);
+
+    return res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Failed to delete transaction.',
     });
   }
 };

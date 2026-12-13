@@ -1,210 +1,231 @@
 
-const API_URL = "http://localhost:5001";
+const API_URL = 'http://localhost:5001';
 
-// Check API Server
+// ======================================
+// AUTHENTICATION
+// ======================================
+
+// Get saved authentication token
+export const getToken = () => {
+  return localStorage.getItem('paisaPathToken');
+};
+
+// Save authentication token
+const saveToken = (token) => {
+  localStorage.setItem('paisaPathToken', token);
+};
+
+// Remove authentication token and user
+export const logout = () => {
+  localStorage.removeItem('paisaPathToken');
+  localStorage.removeItem('paisaPathUser');
+};
+
+// Get logged-in user
+export const getCurrentUser = () => {
+  const user = localStorage.getItem('paisaPathUser');
+
+  try {
+    return user ? JSON.parse(user) : null;
+  } catch {
+    return null;
+  }
+};
+
+// ======================================
+// COMMON API REQUEST
+// ======================================
+
+const apiRequest = async (endpoint, options = {}) => {
+  const token = getToken();
+
+  const headers = {
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...options.headers,
+  };
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let response;
+
+  try {
+    response = await fetch(`${API_URL}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new Error(
+      'Unable to connect to the server. Please check your connection.'
+    );
+  }
+
+  let data;
+
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error('The server returned an invalid response.');
+  }
+
+  if (response.status === 401 && token) {
+    logout();
+    window.dispatchEvent(new Event('paisaPath:unauthorized'));
+
+    throw new Error('Your session has expired. Please log in again.');
+  }
+
+  if (!response.ok || data.success === false) {
+    throw new Error(data.message || 'Something went wrong.');
+  }
+
+  return data;
+};
+
+// ======================================
+// REGISTER USER
+// ======================================
+
+export const registerUser = async (userData) => {
+  const data = await apiRequest('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(userData),
+  });
+
+  if (data.token) {
+    saveToken(data.token);
+    localStorage.setItem(
+      'paisaPathUser',
+      JSON.stringify(data.user)
+    );
+  }
+
+  return data;
+};
+
+// ======================================
+// LOGIN USER
+// ======================================
+
+export const loginUser = async (credentials) => {
+  const data = await apiRequest('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(credentials),
+  });
+
+  if (data.token) {
+    saveToken(data.token);
+    localStorage.setItem(
+      'paisaPathUser',
+      JSON.stringify(data.user)
+    );
+  }
+
+  return data;
+};
+
+// ======================================
+// SERVER CONNECTION
+// ======================================
+
 export const checkServer = async () => {
   try {
     const response = await fetch(`${API_URL}/`);
 
     if (!response.ok) {
-      throw new Error("Server connection failed");
+      throw new Error('Server connection failed.');
     }
 
     return await response.json();
   } catch (error) {
-    console.error("API Connection Error:", error);
+    console.error('API Connection Error:', error);
     return null;
   }
 };
 
+// ======================================
+// TRANSACTIONS API
+// ======================================
+
 // Get All Transactions
 export const getTransactions = async () => {
-  try {
-    const response = await fetch(
-      `${API_URL}/api/transactions`
-    );
+  const data = await apiRequest('/api/transactions');
 
-    if (!response.ok) {
-      throw new Error("Failed to fetch transactions");
-    }
-
-    const data = await response.json();
-
-    return data.success ? data.data : [];
-  } catch (error) {
-    console.error("Transaction Fetch Error:", error);
-    return [];
-  }
+  return Array.isArray(data.data) ? data.data : [];
 };
 
-
+// Add Transaction
 export const addTransaction = async (transaction) => {
-  try {
-    const response = await fetch(`${API_URL}/api/transactions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(transaction),
-    })
+  const data = await apiRequest('/api/transactions', {
+    method: 'POST',
+    body: JSON.stringify(transaction),
+  });
 
-    const data = await response.json()
+  return data.data;
+};
 
-    if (!response.ok || !data.success) {
-      throw new Error(data.message || 'Failed to add transaction')
-    }
-
-    return data.data
-  } catch (error) {
-    console.error('Add Transaction Error:', error)
-    throw error
-  }
-}
 // Update Transaction
 export const updateTransaction = async (id, transaction) => {
-  try {
-    const response = await fetch(`${API_URL}/api/transactions/${id}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(transaction),
-    });
+  const data = await apiRequest(`/api/transactions/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(transaction),
+  });
 
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      throw new Error(data.message || 'Failed to update transaction');
-    }
-
-    return data.data;
-  } catch (error) {
-    console.error('Update Transaction Error:', error);
-    throw error;
-  }
+  return data.data;
 };
+
+// Delete Transaction
 export const deleteTransaction = async (id) => {
-  try {
-    const response = await fetch(`${API_URL}/api/transactions/${id}`, {
-      method: 'DELETE',
-    });
-
-    const data = await response.json();
-
-    if (!response.ok || !data.success) {
-      throw new Error(data.message || 'Failed to delete transaction');
-    }
-
-    return data;
-  } catch (error) {
-    console.error('Delete Transaction Error:', error);
-    throw error;
-  }
+  return await apiRequest(`/api/transactions/${id}`, {
+    method: 'DELETE',
+  });
 };
 
-
-// ===============================
+// ======================================
 // SAVINGS GOALS API
-// ===============================
+// ======================================
 
 // Get All Savings Goals
 export const getSavingsGoals = async () => {
-  try {
-    const response = await fetch(`${API_URL}/api/savings-goals`);
+  const data = await apiRequest('/api/savings-goals');
 
-    if (!response.ok) {
-      throw new Error('Failed to fetch savings goals');
-    }
+  if (Array.isArray(data.data)) return data.data;
+  if (Array.isArray(data.goals)) return data.goals;
 
-    return await response.json();
-  } catch (error) {
-    console.error('Savings Goals Fetch Error:', error);
-    return [];
-  }
+  return [];
 };
 
 // Add Savings Goal
 export const addSavingsGoal = async (goal) => {
-  try {
-    const response = await fetch(`${API_URL}/api/savings-goals`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(goal),
-    });
+  const data = await apiRequest('/api/savings-goals', {
+    method: 'POST',
+    body: JSON.stringify(goal),
+  });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || 'Failed to add savings goal');
-    }
-
-    return data.goal;
-  } catch (error) {
-    console.error('Add Savings Goal Error:', error);
-    throw error;
-  }
+  return data.data || data.goal;
 };
 
 // Get Single Savings Goal
 export const getSavingsGoalById = async (id) => {
-  try {
-    const response = await fetch(`${API_URL}/api/savings-goals/${id}`);
+  const data = await apiRequest(`/api/savings-goals/${id}`);
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || 'Failed to fetch savings goal');
-    }
-
-    return data;
-  } catch (error) {
-    console.error('Get Savings Goal Error:', error);
-    throw error;
-  }
+  return data.data || data.goal;
 };
 
 // Update Savings Goal
 export const updateSavingsGoal = async (id, goal) => {
-  try {
-    const response = await fetch(`${API_URL}/api/savings-goals/${id}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(goal),
-    });
+  const data = await apiRequest(`/api/savings-goals/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(goal),
+  });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || 'Failed to update savings goal');
-    }
-
-    return data.goal;
-  } catch (error) {
-    console.error('Update Savings Goal Error:', error);
-    throw error;
-  }
+  return data.data || data.goal;
 };
 
 // Delete Savings Goal
 export const deleteSavingsGoal = async (id) => {
-  try {
-    const response = await fetch(`${API_URL}/api/savings-goals/${id}`, {
-      method: 'DELETE',
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || 'Failed to delete savings goal');
-    }
-
-    return data;
-  } catch (error) {
-    console.error('Delete Savings Goal Error:', error);
-    throw error;
-  }
+  return await apiRequest(`/api/savings-goals/${id}`, {
+    method: 'DELETE',
+  });
 };

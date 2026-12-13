@@ -1,5 +1,12 @@
-
 import { useState, useEffect } from 'react'
+import Auth from './Auth'
+import SpendingInsights from './SpendingInsights'
+import Reports from './Reports'
+import {
+  logout,
+  getCurrentUser,
+  getToken
+} from './api/api'
 import {
   checkServer,
   getTransactions,
@@ -15,73 +22,156 @@ import './App.css'
 
 function App() {
   const [activePage, setActivePage] = useState('Overview')
+  const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [apiStatus, setApiStatus] = useState('Checking...')
   const [transactions, setTransactions] = useState([])
 
-  // Savings Goals State
-const [savingsGoals, setSavingsGoals] = useState([])
-const [goalsLoading, setGoalsLoading] = useState(true)
-
-// Savings Notification Settings
-const [savingsNotificationsEnabled, setSavingsNotificationsEnabled] =
-  useState(() => localStorage.getItem('paisaPathSavingsNotifications') !== 'false')
-  const [savingsMilestoneMessage, setSavingsMilestoneMessage] =
-  useState('')
-useEffect(() => {
-  localStorage.setItem(
-    'paisaPathSavingsNotifications',
-    savingsNotificationsEnabled
+  const [currentUser, setCurrentUser] = useState(() =>
+    getToken() ? getCurrentUser() : null
   )
-}, [savingsNotificationsEnabled])
 
-// Savings Goal Form State
-const [showGoalForm, setShowGoalForm] = useState(false)
-const [goalSaving, setGoalSaving] = useState(false)
-const [goalError, setGoalError] = useState('')
-const [editingGoalId, setEditingGoalId] = useState(null)
-const [addingMoneyGoalId, setAddingMoneyGoalId] = useState(null)
-const [addMoneyAmount, setAddMoneyAmount] = useState('')
-const [addMoneyError, setAddMoneyError] = useState('')
-const [addingMoney, setAddingMoney] = useState(false)
+  const handleAuthSuccess = () => {
+    setCurrentUser(getCurrentUser())
+  }
 
-const [goalFormData, setGoalFormData] = useState({
-  name: '',
-  targetAmount: '',
-  savedAmount: '0',
-  targetDate: '',
-  category: 'Other',
-  description: '',
-})
+  // Logout User
+  const handleLogout = () => {
+    logout()
+    setCurrentUser(null)
+    setTransactions([])
+    setSavingsGoals([])
+    setActivePage('Overview')
+  }
+
+  // Savings Goals State
+  const [savingsGoals, setSavingsGoals] = useState([])
+  const [goalsLoading, setGoalsLoading] = useState(true)
+
+  // Savings Notification Settings
+  const [savingsNotificationsEnabled, setSavingsNotificationsEnabled] =
+    useState(() => localStorage.getItem('paisaPathSavingsNotifications') !== 'false')
+
+  const [savingsMilestoneMessage, setSavingsMilestoneMessage] =
+    useState('')
+
+  useEffect(() => {
+    localStorage.setItem(
+      'paisaPathSavingsNotifications',
+      savingsNotificationsEnabled
+    )
+  }, [savingsNotificationsEnabled])
+
+  // Savings Goal Form State
+  const [showGoalForm, setShowGoalForm] = useState(false)
+  const [goalSaving, setGoalSaving] = useState(false)
+  const [goalError, setGoalError] = useState('')
+  const [editingGoalId, setEditingGoalId] = useState(null)
+  const [addingMoneyGoalId, setAddingMoneyGoalId] = useState(null)
+  const [addMoneyAmount, setAddMoneyAmount] = useState('')
+  const [addMoneyError, setAddMoneyError] = useState('')
+  const [addingMoney, setAddingMoney] = useState(false)
+
+  const [goalFormData, setGoalFormData] = useState({
+    name: '',
+    targetAmount: '',
+    savedAmount: '0',
+    targetDate: '',
+    category: 'Other',
+    description: '',
+  })
 
   const [showForm, setShowForm] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [filterType, setFilterType] = useState('all')
   const [editingId, setEditingId] = useState(null)
+
   const [formData, setFormData] = useState({
-  name: '',
-  amount: '',
-  category: '',
-  type: 'expense',
-  date: new Date().toISOString().split('T')[0],
-  description: '',
-})
+    name: '',
+    amount: '',
+    category: '',
+    type: 'expense',
+    date: new Date().toISOString().split('T')[0],
+    description: '',
+  })
+
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [transactionLoadError, setTransactionLoadError] = useState('')
+const [goalsLoadError, setGoalsLoadError] = useState('')
 
+  // All-time totals
   const totalIncome = transactions
     .filter((item) => item.type === 'income')
-    .reduce((total, item) => total + Number(item.amount), 0)
+    .reduce((total, item) => total + Number(item.amount || 0), 0)
 
   const totalExpenses = transactions
     .filter((item) => item.type === 'expense')
-    .reduce((total, item) => total + Number(item.amount), 0)
+    .reduce((total, item) => total + Number(item.amount || 0), 0)
 
   const totalSavings = transactions
     .filter((item) => item.type === 'saving')
-    .reduce((total, item) => total + Number(item.amount), 0)
+    .reduce((total, item) => total + Number(item.amount || 0), 0)
 
   const totalBalance = totalIncome - totalExpenses - totalSavings
+
+  // Monthly figures
+  const now = new Date()
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+
+  const monthlyTransactions = transactions.filter((item) => {
+    const transactionDate = new Date(item.date)
+
+    return (
+      !Number.isNaN(transactionDate.getTime()) &&
+      transactionDate >= monthStart &&
+      transactionDate < nextMonthStart
+    )
+  })
+
+  const monthlyIncome = monthlyTransactions
+    .filter((item) => item.type === 'income')
+    .reduce((total, item) => total + Number(item.amount || 0), 0)
+
+  const monthlyExpenses = monthlyTransactions
+    .filter((item) => item.type === 'expense')
+    .reduce((total, item) => total + Number(item.amount || 0), 0)
+
+  // Monthly spending by category
+  const spendingByCategory = monthlyTransactions
+    .filter((item) => item.type === 'expense')
+    .reduce((result, item) => {
+      const category = item.category || 'Other'
+      result[category] = (result[category] || 0) + Number(item.amount || 0)
+      return result
+    }, {})
+
+  const spendingCategories = Object.entries(spendingByCategory)
+    .map(([category, amount]) => ({ category, amount }))
+    .sort((a, b) => b.amount - a.amount)
+
+  const maxCategorySpending = Math.max(
+    ...spendingCategories.map((item) => item.amount),
+    1
+  )
+
+  const currentMonthLabel = now.toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+  })
+
+  // Logged-in user details
+  const userName = currentUser?.name || 'My Account'
+  const userEmail = currentUser?.email || 'Personal Finance'
+
+  const userInitials = userName
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join('') || 'U'
 
   const menu = [
     { name: 'Overview', icon: '▦' },
@@ -91,6 +181,7 @@ const [goalFormData, setGoalFormData] = useState({
     { name: 'Reports', icon: '▤' },
   ]
 
+  // Check API Connection
   useEffect(() => {
     const connectAPI = async () => {
       const data = await checkServer()
@@ -106,94 +197,237 @@ const [goalFormData, setGoalFormData] = useState({
     connectAPI()
   }, [])
 
-  useEffect(() => {
-    const loadTransactions = async () => {
-      setLoading(true)
+  // Handle Expired Authentication Session
+useEffect(() => {
+  const handleUnauthorized = () => {
+    setCurrentUser(null)
+    setTransactions([])
+    setSavingsGoals([])
+    setActivePage('Overview')
+  }
 
+  window.addEventListener(
+    'paisaPath:unauthorized',
+    handleUnauthorized
+  )
+
+  return () => {
+    window.removeEventListener(
+      'paisaPath:unauthorized',
+      handleUnauthorized
+    )
+  }
+}, [])
+
+  // Load Transactions
+useEffect(() => {
+  let isActive = true
+
+  if (!currentUser || !getToken()) {
+    setTransactions([])
+    setLoading(false)
+    setTransactionLoadError('')
+    return
+  }
+
+  const loadTransactions = async () => {
+    setLoading(true)
+    setTransactionLoadError('')
+
+    try {
       const data = await getTransactions()
 
-      setTransactions(data)
-      setLoading(false)
+      if (isActive) {
+        setTransactions(data)
+      }
+    } catch (error) {
+      if (isActive) {
+        setTransactionLoadError(
+          error.message || 'Failed to load transactions.'
+        )
+      }
+    } finally {
+      if (isActive) {
+        setLoading(false)
+      }
     }
+  }
 
-    loadTransactions()
-  }, [])
+  loadTransactions()
+
+  return () => {
+    isActive = false
+  }
+}, [currentUser])
 
   // Load Savings Goals
 useEffect(() => {
+  let isActive = true
+
+  if (!currentUser || !getToken()) {
+    setSavingsGoals([])
+    setGoalsLoading(false)
+    setGoalsLoadError('')
+    return
+  }
+
   const loadSavingsGoals = async () => {
     setGoalsLoading(true)
+    setGoalsLoadError('')
 
-    const data = await getSavingsGoals()
+    try {
+      const data = await getSavingsGoals()
 
-    setSavingsGoals(data)
-    setGoalsLoading(false)
+      if (isActive) {
+        setSavingsGoals(data)
+      }
+    } catch (error) {
+      if (isActive) {
+        setGoalsLoadError(
+          error.message || 'Failed to load savings goals.'
+        )
+      }
+    } finally {
+      if (isActive) {
+        setGoalsLoading(false)
+      }
+    }
   }
 
   loadSavingsGoals()
-}, [])
 
-const handleFormChange = (e) => {
-  const { name, value } = e.target
+  return () => {
+    isActive = false
+  }
+}, [currentUser])
 
-  setFormData((previous) => ({
-    ...previous,
-    [name]: value,
-  }))
-}
+  // Transaction Form Change
+  const handleFormChange = (e) => {
+    const { name, value } = e.target
 
-
-const handleGoalFormChange = (e) => {
-  const { name, value } = e.target
-
-  setGoalFormData((previous) => ({
-    ...previous,
-    [name]: value,
-  }))
-}
-
-
-// Save or Update Savings Goal
-const handleAddSavingsGoal = async (e) => {
-  e.preventDefault()
-  setGoalError('')
-
-  if (!goalFormData.name.trim() || !goalFormData.targetAmount) {
-    setGoalError('Please enter a goal name and target amount.')
-    return
+    setFormData((previous) => ({
+      ...previous,
+      [name]: value,
+    }))
   }
 
-  if (Number(goalFormData.targetAmount) <= 0) {
-    setGoalError('Target amount must be greater than zero.')
-    return
+  // Savings Goal Form Change
+  const handleGoalFormChange = (e) => {
+    const { name, value } = e.target
+
+    setGoalFormData((previous) => ({
+      ...previous,
+      [name]: value,
+    }))
   }
+    // Save or Update Savings Goal
+  const handleAddSavingsGoal = async (e) => {
+    e.preventDefault()
+    setGoalError('')
 
-  if (Number(goalFormData.savedAmount) < 0) {
-    setGoalError('Saved amount cannot be negative.')
-    return
-  }
-
-  try {
-    setGoalSaving(true)
-
-    const goalData = {
-      ...goalFormData,
-      name: goalFormData.name.trim(),
-      targetAmount: Number(goalFormData.targetAmount),
-      savedAmount: Number(goalFormData.savedAmount || 0),
-      targetDate: goalFormData.targetDate || null,
-      category: goalFormData.category.trim(),
-      description: goalFormData.description.trim(),
+    if (!goalFormData.name.trim() || !goalFormData.targetAmount) {
+      setGoalError('Please enter a goal name and target amount.')
+      return
     }
 
-    if (editingGoalId) {
-      await updateSavingsGoal(editingGoalId, goalData)
-    } else {
-      await addSavingsGoal(goalData)
+    if (Number(goalFormData.targetAmount) <= 0) {
+      setGoalError('Target amount must be greater than zero.')
+      return
     }
 
-    const updatedGoals = await getSavingsGoals()
-    setSavingsGoals(updatedGoals)
+    if (Number(goalFormData.savedAmount) < 0) {
+      setGoalError('Saved amount cannot be negative.')
+      return
+    }
+
+    if (Number(goalFormData.savedAmount) > Number(goalFormData.targetAmount)) {
+      setGoalError('Saved amount cannot exceed the target amount.')
+      return
+    }
+
+    try {
+      setGoalSaving(true)
+
+      const goalData = {
+        ...goalFormData,
+        name: goalFormData.name.trim(),
+        targetAmount: Number(goalFormData.targetAmount),
+        savedAmount: Number(goalFormData.savedAmount || 0),
+        targetDate: goalFormData.targetDate || null,
+        category: goalFormData.category.trim(),
+        description: goalFormData.description.trim(),
+      }
+
+      if (editingGoalId) {
+        await updateSavingsGoal(editingGoalId, goalData)
+      } else {
+        await addSavingsGoal(goalData)
+      }
+
+      const updatedGoals = await getSavingsGoals()
+      setSavingsGoals(updatedGoals)
+
+      setGoalFormData({
+        name: '',
+        targetAmount: '',
+        savedAmount: '0',
+        targetDate: '',
+        category: 'Other',
+        description: '',
+      })
+
+      setEditingGoalId(null)
+      setShowGoalForm(false)
+    } catch (error) {
+      setGoalError(error.message || 'Failed to save savings goal.')
+    } finally {
+      setGoalSaving(false)
+    }
+  }
+
+  // Edit Savings Goal
+  const handleEditSavingsGoal = (goal) => {
+    setEditingGoalId(goal._id)
+
+    setGoalFormData({
+      name: goal.name,
+      targetAmount: goal.targetAmount,
+      savedAmount: goal.savedAmount,
+      targetDate: goal.targetDate
+        ? new Date(goal.targetDate).toISOString().split('T')[0]
+        : '',
+      category: goal.category || 'Other',
+      description: goal.description || '',
+    })
+
+    setShowGoalForm(true)
+    setGoalError('')
+  }
+
+  // Delete Savings Goal
+  const handleDeleteSavingsGoal = async (id) => {
+    const confirmDelete = window.confirm(
+      'Are you sure you want to delete this savings goal?'
+    )
+
+    if (!confirmDelete) return
+
+    try {
+      await deleteSavingsGoal(id)
+
+      const updatedGoals = await getSavingsGoals()
+      setSavingsGoals(updatedGoals)
+    } catch (error) {
+      console.error('Delete Savings Goal Error:', error)
+      alert(error.message || 'Failed to delete savings goal.')
+    }
+  }
+
+  // Cancel Savings Goal Form
+  const handleCancelSavingsGoal = () => {
+    setShowGoalForm(false)
+    setEditingGoalId(null)
+    setGoalError('')
 
     setGoalFormData({
       name: '',
@@ -203,219 +437,176 @@ const handleAddSavingsGoal = async (e) => {
       category: 'Other',
       description: '',
     })
-
-    setEditingGoalId(null)
-    setShowGoalForm(false)
-  } catch (error) {
-    setGoalError(error.message || 'Failed to save savings goal.')
-  } finally {
-    setGoalSaving(false)
-  }
-}
-
-// Edit Savings Goal
-const handleEditSavingsGoal = (goal) => {
-  setEditingGoalId(goal._id)
-
-  setGoalFormData({
-    name: goal.name,
-    targetAmount: goal.targetAmount,
-    savedAmount: goal.savedAmount,
-    targetDate: goal.targetDate
-      ? new Date(goal.targetDate).toISOString().split('T')[0]
-      : '',
-    category: goal.category || 'Other',
-    description: goal.description || '',
-  })
-
-  setShowGoalForm(true)
-  setGoalError('')
-}
-
-// Delete Savings Goal
-const handleDeleteSavingsGoal = async (id) => {
-  const confirmDelete = window.confirm(
-    'Are you sure you want to delete this savings goal?'
-  )
-
-  if (!confirmDelete) return
-
-  try {
-    await deleteSavingsGoal(id)
-
-    const updatedGoals = await getSavingsGoals()
-    setSavingsGoals(updatedGoals)
-  } catch (error) {
-    console.error('Delete Savings Goal Error:', error)
-    alert(error.message || 'Failed to delete savings goal.')
-  }
-}
-
-
-const handleCancelSavingsGoal = () => {
-  setShowGoalForm(false)
-  setEditingGoalId(null)
-  setGoalError('')
-
-  setGoalFormData({
-    name: '',
-    targetAmount: '',
-    savedAmount: '0',
-    targetDate: '',
-    category: 'Other',
-    description: '',
-  })
-}
-
-// Add Money to Savings Goal
-const handleAddMoney = async (goal) => {
-  setAddMoneyError('')
-
-  const amount = Number(addMoneyAmount)
-
-  if (!Number.isFinite(amount) || amount <= 0) {
-    setAddMoneyError('Please enter an amount greater than zero.')
-    return
   }
 
-  try {
-    setAddingMoney(true)
+  // Add Money to Savings Goal
+  const handleAddMoney = async (goal) => {
+    setAddMoneyError('')
 
-    await updateSavingsGoal(goal._id, {
-      savedAmount: Number(goal.savedAmount || 0) + amount,
-    })
-    const oldProgress =
-  (Number(goal.savedAmount || 0) / Number(goal.targetAmount)) * 100
+    const amount = Number(addMoneyAmount)
+    const currentSaved = Number(goal.savedAmount || 0)
+    const targetAmount = Number(goal.targetAmount)
+    const remainingAmount = targetAmount - currentSaved
 
-const newSavedAmount = Number(goal.savedAmount || 0) + amount
-
-const newProgress =
-  (newSavedAmount / Number(goal.targetAmount)) * 100
-
-if (savingsNotificationsEnabled) {
-  const milestones = [25, 50, 75, 100]
-
-  const reachedMilestone = milestones.find(
-    (milestone) =>
-      oldProgress < milestone && newProgress >= milestone
-  )
-
-  if (reachedMilestone) {
-    const messages = {
-      25: '🌱 Great start! You are making progress!',
-      50: '💚 Halfway there! Keep it up!',
-      75: '✨ You are getting closer to your dream!',
-      100: '🎉 Congratulations! You reached your goal!',
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setAddMoneyError('Please enter an amount greater than zero.')
+      return
     }
 
-    setSavingsMilestoneMessage(messages[reachedMilestone])
+    if (amount > remainingAmount) {
+      setAddMoneyError(
+        `You only need Rs. ${remainingAmount.toLocaleString('en-US')} to reach this goal.`
+      )
+      return
+    }
+
+    try {
+      setAddingMoney(true)
+
+      const newSavedAmount = currentSaved + amount
+
+      const oldProgress =
+        (currentSaved / targetAmount) * 100
+
+      const newProgress =
+        (newSavedAmount / targetAmount) * 100
+
+      await updateSavingsGoal(goal._id, {
+        savedAmount: newSavedAmount,
+      })
+
+      if (savingsNotificationsEnabled) {
+        const milestones = [25, 50, 75, 100]
+
+        const reachedMilestone = milestones.find(
+          (milestone) =>
+            oldProgress < milestone && newProgress >= milestone
+        )
+
+        if (reachedMilestone) {
+          const messages = {
+            25: '🌱 Great start! You are making progress!',
+            50: '💚 Halfway there! Keep it up!',
+            75: '✨ You are getting closer to your dream!',
+            100: '🎉 Congratulations! You reached your goal!',
+          }
+
+          setSavingsMilestoneMessage(messages[reachedMilestone])
+        }
+      }
+
+      const updatedGoals = await getSavingsGoals()
+      setSavingsGoals(updatedGoals)
+
+      setAddingMoneyGoalId(null)
+      setAddMoneyAmount('')
+    } catch (error) {
+      setAddMoneyError(error.message || 'Failed to add money.')
+    } finally {
+      setAddingMoney(false)
+    }
   }
-}
 
-    const updatedGoals = await getSavingsGoals()
-    setSavingsGoals(updatedGoals)
+  // Add or Update Transaction
+  const handleAddTransaction = async (e) => {
+    e.preventDefault()
+    setFormError('')
 
-    setAddingMoneyGoalId(null)
-    setAddMoneyAmount('')
-  } catch (error) {
-    setAddMoneyError(error.message || 'Failed to add money.')
-  } finally {
-    setAddingMoney(false)
+    if (
+      !formData.name.trim() ||
+      !formData.category.trim() ||
+      !formData.amount
+    ) {
+      setFormError('Please fill in all required fields.')
+      return
+    }
+
+    if (!Number.isFinite(Number(formData.amount)) || Number(formData.amount) <= 0) {
+      setFormError('Amount must be greater than zero.')
+      return
+    }
+
+    try {
+      setSaving(true)
+
+      if (editingId) {
+        await updateTransaction(editingId, {
+          ...formData,
+          name: formData.name.trim(),
+          category: formData.category.trim(),
+          amount: Number(formData.amount),
+        })
+      } else {
+        await addTransaction({
+          ...formData,
+          name: formData.name.trim(),
+          category: formData.category.trim(),
+          amount: Number(formData.amount),
+        })
+      }
+
+      const updatedTransactions = await getTransactions()
+      setTransactions(updatedTransactions)
+
+      setFormData({
+        name: '',
+        amount: '',
+        category: '',
+        type: 'expense',
+        date: new Date().toISOString().split('T')[0],
+        description: '',
+      })
+
+      setShowForm(false)
+      setEditingId(null)
+    } catch (error) {
+      setFormError(error.message || 'Failed to save transaction.')
+    } finally {
+      setSaving(false)
+    }
   }
-}
 
-
-const handleAddTransaction = async (e) => {
-  e.preventDefault()
-  setFormError('')
-
-  if (!formData.name.trim() || !formData.category.trim() || !formData.amount) {
-    setFormError('Please fill in all required fields.')
-    return
-  }
-
-  if (Number(formData.amount) <= 0) {
-    setFormError('Amount must be greater than zero.')
-    return
-  }
-
-  try {
-    setSaving(true)
-
-    if (editingId) {
-  await updateTransaction(editingId, {
-    ...formData,
-    name: formData.name.trim(),
-    category: formData.category.trim(),
-    amount: Number(formData.amount),
-  })
-} else {
-  await addTransaction({
-    ...formData,
-    name: formData.name.trim(),
-    category: formData.category.trim(),
-    amount: Number(formData.amount),
-  })
-}
-    const updatedTransactions = await getTransactions()
-    setTransactions(updatedTransactions)
+  // Start Editing Transaction
+  const handleEditTransaction = (transaction) => {
+    setEditingId(transaction._id)
 
     setFormData({
-      name: '',
-      amount: '',
-      category: '',
-      type: 'expense',
-      date: new Date().toISOString().split('T')[0],
-      description: '',
+      name: transaction.name,
+      amount: transaction.amount,
+      category: transaction.category,
+      type: transaction.type,
+      date: new Date(transaction.date).toISOString().split('T')[0],
+      description: transaction.description || '',
     })
 
-    setShowForm(false)
-    setEditingId(null)
-  } catch (error) {
-    setFormError(error.message || 'Failed to save transaction.')
-  } finally {
-    setSaving(false)
+    setShowForm(true)
+    setFormError('')
   }
-}
 
-// Start Editing Transaction
-const handleEditTransaction = (transaction) => {
-  setEditingId(transaction._id)
+  // Delete Transaction
+  const handleDeleteTransaction = async (id) => {
+    const confirmDelete = window.confirm(
+      'Are you sure you want to delete this transaction?'
+    )
 
-  setFormData({
-    name: transaction.name,
-    amount: transaction.amount,
-    category: transaction.category,
-    type: transaction.type,
-    date: new Date(transaction.date).toISOString().split('T')[0],
-    description: transaction.description || '',
-  })
+    if (!confirmDelete) return
 
-  setShowForm(true)
-  setFormError('')
-}
-const handleDeleteTransaction = async (id) => {
-  const confirmDelete = window.confirm(
-    'Are you sure you want to delete this transaction?'
-  )
+    try {
+      await deleteTransaction(id)
 
-  if (!confirmDelete) return
-
-  try {
-    await deleteTransaction(id)
-
-    const updatedTransactions = await getTransactions()
-    setTransactions(updatedTransactions)
-  } catch (error) {
-    console.error('Delete Transaction Error:', error)
-    alert('Failed to delete transaction.')
+      const updatedTransactions = await getTransactions()
+      setTransactions(updatedTransactions)
+    } catch (error) {
+      console.error('Delete Transaction Error:', error)
+      alert(error.message || 'Failed to delete transaction.')
+    }
   }
-}
 
-
+  // Format Amount
   const formatAmount = (amount) =>
     Number(amount || 0).toLocaleString('en-US')
 
+  // Format Date
   const formatDate = (date) =>
     new Date(date).toLocaleDateString('en-US', {
       month: 'short',
@@ -423,24 +614,26 @@ const handleDeleteTransaction = async (id) => {
       year: 'numeric',
     })
 
+  // Transaction Icon
   const getTransactionIcon = (type) => {
     if (type === 'income') return '💼'
     if (type === 'expense') return '💸'
     return '🐷'
   }
 
+  // Search and Filter Transactions
   const filteredTransactions = transactions.filter((transaction) => {
-  const matchesSearch = transaction.name
-    .toLowerCase()
-    .includes(searchTerm.toLowerCase())
+    const matchesSearch = (transaction.name || '')
+      .toLowerCase()
+      .includes(searchTerm.toLowerCase())
 
-  const matchesType =
-    filterType === 'all' || transaction.type === filterType
+    const matchesType =
+      filterType === 'all' || transaction.type === filterType
 
-  return matchesSearch && matchesType
-})
+    return matchesSearch && matchesType
+  })
 
-
+  // Render Single Transaction
   const renderTransaction = (transaction) => (
     <div className="transaction-row" key={transaction._id}>
       <div className="transaction-icon">
@@ -467,23 +660,24 @@ const handleDeleteTransaction = async (id) => {
         Rs. {formatAmount(transaction.amount)}
       </strong>
 
-          <div className="transaction-actions">
+      <div className="transaction-actions">
         <button
           className="edit-transaction-button"
           onClick={() => handleEditTransaction(transaction)}
         >
           Edit
         </button>
+
         <button
-  className="delete-transaction-button"
-  onClick={() => handleDeleteTransaction(transaction._id)}
->
-  Delete
-</button>
+          className="delete-transaction-button"
+          onClick={() => handleDeleteTransaction(transaction._id)}
+        >
+          Delete
+        </button>
       </div>
     </div>
   )
-
+    // Render Overview Page
   const renderOverview = () => (
     <>
       <section className="balance-section">
@@ -502,21 +696,21 @@ const handleDeleteTransaction = async (id) => {
 
           <div className="balance-footer">
             <span>↑ Your financial journey is progressing</span>
-            <span>November 2026</span>
+            <span>{currentMonthLabel}</span>
           </div>
         </div>
 
         <div className="summary-card">
           <div className="summary-icon income-icon">↙</div>
           <span>Total Income</span>
-          <h2>Rs. {formatAmount(totalIncome)}</h2>
+          <h2>Rs. {formatAmount(monthlyIncome)}</h2>
           <small>For this month</small>
         </div>
 
         <div className="summary-card">
           <div className="summary-icon expense-icon">↗</div>
           <span>Total Expenses</span>
-          <h2>Rs. {formatAmount(totalExpenses)}</h2>
+          <h2>Rs. {formatAmount(monthlyExpenses)}</h2>
           <small>For this month</small>
         </div>
       </section>
@@ -528,50 +722,52 @@ const handleDeleteTransaction = async (id) => {
               <h3>My Savings Goals</h3>
               <p>Every little step brings you closer.</p>
             </div>
-            <button className="text-button">View all →</button>
+
+            <button
+              className="text-button"
+              onClick={() => setActivePage('Savings Goals')}
+            >
+              View all →
+            </button>
           </div>
 
-          <div className="goal-item">
-            <div className="goal-heading">
-              <span>🏖️ Emergency Fund</span>
-              <strong>65%</strong>
-            </div>
+          {goalsLoadError ? (
+  <p className="form-error">{goalsLoadError}</p>
+) : goalsLoading ? (
+  <p>Loading savings goals...</p>
+) : savingsGoals.length === 0 ? (
+            <p>No savings goals yet. Start with a small goal!</p>
+          ) : (
+            savingsGoals.slice(0, 3).map((goal) => {
+              const target = Number(goal.targetAmount) || 0
+              const saved = Number(goal.savedAmount) || 0
 
-            <div className="progress-track">
-              <div
-                className="progress-fill green-fill"
-                style={{ width: '65%' }}
-              />
-            </div>
+              const progress = target > 0
+                ? Math.min(100, Math.max(0, (saved / target) * 100))
+                : 0
 
-            <div className="goal-footer">
-              <span>Rs. 65,000 saved</span>
-              <span>Target Rs. 100,000</span>
-            </div>
-          </div>
+              return (
+                <div className="goal-item" key={goal._id}>
+                  <div className="goal-heading">
+                    <span>🎯 {goal.name}</span>
+                    <strong>{progress.toFixed(1)}%</strong>
+                  </div>
 
-          <div className="goal-item">
-            <div className="goal-heading">
-              <span>💻 New Laptop</span>
-              <strong>40%</strong>
-            </div>
+                  <div className="progress-track">
+                    <div
+                      className="progress-fill green-fill"
+                      style={{ width: `${progress}%` }}
+                    />
+                  </div>
 
-            <div className="progress-track">
-              <div
-                className="progress-fill purple-fill"
-                style={{ width: '40%' }}
-              />
-            </div>
-
-            <div className="goal-footer">
-              <span>Rs. 40,000 saved</span>
-              <span>Target Rs. 100,000</span>
-            </div>
-          </div>
-
-          <button className="add-goal-button">
-            + Create a Savings Goal
-          </button>
+                  <div className="goal-footer">
+                    <span>Rs. {formatAmount(saved)} saved</span>
+                    <span>Target Rs. {formatAmount(target)}</span>
+                  </div>
+                </div>
+              )
+            })
+          )}
         </div>
 
         <div className="panel spending-panel">
@@ -580,53 +776,41 @@ const handleDeleteTransaction = async (id) => {
               <h3>Spending Insights</h3>
               <p>Understand where your money goes.</p>
             </div>
+
             <span className="period-label">This Month</span>
           </div>
 
           <div className="spending-total">
-            Rs. {formatAmount(totalExpenses)}
+            Rs. {formatAmount(monthlyExpenses)}
           </div>
 
           <span className="muted-text">Total spending</span>
 
-          <div className="spending-category">
-            <div>
-              <span>🍔 Food & Dining</span>
-              <strong>Rs. 12,000</strong>
-            </div>
-            <div className="progress-track">
-              <div
-                className="progress-fill orange-fill"
-                style={{ width: '70%' }}
-              />
-            </div>
-          </div>
+          {spendingCategories.length === 0 ? (
+            <p className="muted-text">
+              No expenses recorded yet. Your spending insights will appear here.
+            </p>
+          ) : (
+            spendingCategories.map(({ category, amount }, index) => (
+              <div className="spending-category" key={category}>
+                <div>
+                  <span>{category}</span>
+                  <strong>Rs. {formatAmount(amount)}</strong>
+                </div>
 
-          <div className="spending-category">
-            <div>
-              <span>🚕 Transport</span>
-              <strong>Rs. 8,500</strong>
-            </div>
-            <div className="progress-track">
-              <div
-                className="progress-fill blue-fill"
-                style={{ width: '50%' }}
-              />
-            </div>
-          </div>
-
-          <div className="spending-category">
-            <div>
-              <span>🛍️ Shopping</span>
-              <strong>Rs. 7,000</strong>
-            </div>
-            <div className="progress-track">
-              <div
-                className="progress-fill purple-fill"
-                style={{ width: '40%' }}
-              />
-            </div>
-          </div>
+                <div className="progress-track">
+                  <div
+                    className={`progress-fill ${
+                      ['orange-fill', 'blue-fill', 'purple-fill'][index % 3]
+                    }`}
+                    style={{
+                      width: `${(amount / maxCategorySpending) * 100}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </section>
 
@@ -646,17 +830,23 @@ const handleDeleteTransaction = async (id) => {
             </button>
           </div>
 
-          {loading ? (
-            <p>Loading transactions...</p>
-          ) : transactions.length === 0 ? (
+          {transactionLoadError ? (
+  <p className="form-error">{transactionLoadError}</p>
+) : loading ? (
+  <p>Loading transactions...</p>
+) : transactions.length === 0 ? (
             <p>No transactions found.</p>
           ) : (
-            transactions.slice(0, 5).map(renderTransaction)
+            [...transactions]
+              .sort((a, b) => new Date(b.date) - new Date(a.date))
+              .slice(0, 5)
+              .map(renderTransaction)
           )}
         </div>
 
         <div className="panel insight-card">
           <div className="insight-icon">✦</div>
+
           <span className="insight-label">
             YOUR MONEY, YOUR FUTURE
           </span>
@@ -667,457 +857,477 @@ const handleDeleteTransaction = async (id) => {
             Track your daily spending and discover opportunities
             to save more money for the things that matter.
           </p>
-
-          <div className="insight-highlight">
-            <span>Potential monthly savings</span>
-            <strong>Rs. 5,000</strong>
-          </div>
-
-          <small>
-            Illustrative estimate · Based on example spending
-          </small>
         </div>
       </section>
     </>
   )
 
-  
-const renderTransactions = () => (
-  <section className="dashboard-grid">
-    <div
-      className="panel transactions-panel"
-      style={{ gridColumn: '1 / -1' }}
-    >
-      <div className="panel-heading">
-        <div>
-          <h3>All Transactions</h3>
-          <p>View and manage your financial activities.</p>
-        </div>
-
-        <button
-          className="add-transaction-button"
-          onClick={() => {
-            setShowForm(!showForm)
-            setFormError('')
-          }}
-        >
-          {showForm ? '✕ Cancel' : '+ Add Transaction'}
-        </button>
-      </div>
-
-      {showForm && (
-        <form
-          className="transaction-form"
-          onSubmit={handleAddTransaction}
-        >
-          <h3>{editingId ? 'Edit Transaction' : 'New Transaction'}</h3>
-
-          <div className="form-grid">
-            <div className="form-group">
-              <label>Transaction Name *</label>
-              <input
-                type="text"
-                name="name"
-                placeholder="e.g. Monthly Salary"
-                value={formData.name}
-                onChange={handleFormChange}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Amount (Rs.) *</label>
-              <input
-                type="number"
-                name="amount"
-                placeholder="Enter amount"
-                min="0.01"
-                step="0.01"
-                value={formData.amount}
-                onChange={handleFormChange}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Transaction Type *</label>
-              <select
-                name="type"
-                value={formData.type}
-                onChange={handleFormChange}
-              >
-                <option value="income">Income</option>
-                <option value="expense">Expense</option>
-                <option value="saving">Saving</option>
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label>Category *</label>
-              <input
-                type="text"
-                name="category"
-                placeholder="e.g. Salary, Food, Transport"
-                value={formData.category}
-                onChange={handleFormChange}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Date *</label>
-              <input
-                type="date"
-                name="date"
-                value={formData.date}
-                onChange={handleFormChange}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Description</label>
-              <input
-                type="text"
-                name="description"
-                placeholder="Optional description"
-                value={formData.description}
-                onChange={handleFormChange}
-              />
-            </div>
+  // Render Transactions Page
+  const renderTransactions = () => (
+    <section className="dashboard-grid">
+      <div
+        className="panel transactions-panel"
+        style={{ gridColumn: '1 / -1' }}
+      >
+        <div className="panel-heading">
+          <div>
+            <h3>All Transactions</h3>
+            <p>View and manage your financial activities.</p>
           </div>
 
-          {formError && (
-            <p className="form-error">{formError}</p>
-          )}
-
           <button
-            type="submit"
-            className="save-transaction-button"
-            disabled={saving}
-          >
-            {saving
-  ? (editingId ? 'Updating...' : 'Saving...')
-  : (editingId ? 'Update Transaction' : 'Save Transaction')}
-          </button>
-        </form>
-      )}
-
-      <div className="transaction-filters">
-  <input
-    type="text"
-    placeholder="Search transactions..."
-    value={searchTerm}
-    onChange={(e) => setSearchTerm(e.target.value)}
-  />
-
-  <select
-    value={filterType}
-    onChange={(e) => setFilterType(e.target.value)}
-  >
-    <option value="all">All Transactions</option>
-    <option value="income">Income</option>
-    <option value="expense">Expense</option>
-    <option value="saving">Saving</option>
-  </select>
-</div>
-
-      <div className="transaction-summary">
-        <div>
-          <span>Total Transactions</span>
-          <h2>{transactions.length}</h2>
-        </div>
-
-        <div>
-          <span>Total Income</span>
-          <h2>Rs. {formatAmount(totalIncome)}</h2>
-        </div>
-
-        <div>
-          <span>Total Expenses</span>
-          <h2>Rs. {formatAmount(totalExpenses)}</h2>
-        </div>
-      </div>
-
-      <div className="transaction-list">
-        {loading ? (
-          <p>Loading transactions...</p>
-        ) : transactions.length === 0 ? (
-          <p>No transactions found. Add your first transaction!</p>
-        ) : (
-          filteredTransactions.map(renderTransaction)
-        )}
-      </div>
-    </div>
-  </section>
-)
-
-
-const renderSavingsGoals = () => (
-  <section className="dashboard-grid">
-    <div className="panel transactions-panel" style={{ gridColumn: '1 / -1' }}>
-      
-      <div className="panel-heading">
-        <div>
-          <h3>My Savings Goals</h3>
-          <p>Every little step brings you closer to your dreams.</p>
-        </div>
-
-        <div className="notification-setting">
-          <label>
-            <input
-              type="checkbox"
-              checked={savingsNotificationsEnabled}
-              onChange={(e) =>
-                setSavingsNotificationsEnabled(e.target.checked)
+            className="add-transaction-button"
+            onClick={() => {
+              setShowForm(!showForm)
+              setFormError('')
+              if (showForm) {
+                setEditingId(null)
               }
-            />
-            Enable Savings Notifications
-          </label>
-        </div>
-
-        <button
-          className="add-transaction-button"
-          onClick={() => {
-            if (showGoalForm) {
-              handleCancelSavingsGoal()
-            } else {
-              setShowGoalForm(true)
-              setGoalError('')
-            }
-          }}
-        >
-          {showGoalForm ? '✕ Cancel' : '+ Create Goal'}
-        </button>
-      </div>
-
-      {savingsMilestoneMessage && (
-        <div className="savings-milestone-notification">
-          <p>{savingsMilestoneMessage}</p>
-          <button
-            type="button"
-            onClick={() => setSavingsMilestoneMessage('')}
+            }}
           >
-            Dismiss
+            {showForm ? '✕ Cancel' : '+ Add Transaction'}
           </button>
         </div>
-      )}
 
-
-      {showGoalForm && (
-        <form className="transaction-form" onSubmit={handleAddSavingsGoal}>
-          <h3>{editingGoalId ? 'Edit Savings Goal' : 'Create a Savings Goal'}</h3>
-          <div className="form-grid">
-            <div className="form-group">
-              <label>Goal Name *</label>
-              <input
-                type="text"
-                name="name"
-                placeholder="e.g. New Laptop"
-                value={goalFormData.name}
-                onChange={handleGoalFormChange}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Target Amount (Rs.) *</label>
-              <input
-                type="number"
-                name="targetAmount"
-                placeholder="Enter target amount"
-                min="1"
-                value={goalFormData.targetAmount}
-                onChange={handleGoalFormChange}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Already Saved (Rs.)</label>
-              <input
-                type="number"
-                name="savedAmount"
-                min="0"
-                value={goalFormData.savedAmount}
-                onChange={handleGoalFormChange}
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Target Date</label>
-              <input
-                type="date"
-                name="targetDate"
-                value={goalFormData.targetDate}
-                onChange={handleGoalFormChange}
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Category</label>
-              <select
-                name="category"
-                value={goalFormData.category}
-                onChange={handleGoalFormChange}
-              >
-                <option value="Other">Other</option>
-                <option value="Emergency Fund">Emergency Fund</option>
-                <option value="Technology">Technology</option>
-                <option value="Education">Education</option>
-                <option value="Travel">Travel</option>
-                <option value="Vehicle">Vehicle</option>
-                <option value="Home">Home</option>
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label>Description</label>
-              <input
-                type="text"
-                name="description"
-                placeholder="Optional description"
-                value={goalFormData.description}
-                onChange={handleGoalFormChange}
-              />
-            </div>
-          </div>
-
-          {goalError && (
-            <p className="form-error">{goalError}</p>
-          )}
-
-          <button
-            type="submit"
-            className="save-transaction-button"
-            disabled={goalSaving}
+        {showForm && (
+          <form
+            className="transaction-form"
+            onSubmit={handleAddTransaction}
           >
-            {goalSaving
-  ? (editingGoalId ? 'Updating...' : 'Creating...')
-  : (editingGoalId ? 'Update Savings Goal' : 'Create Savings Goal')}
-          </button>
-        </form>
-      )}
+            <h3>{editingId ? 'Edit Transaction' : 'New Transaction'}</h3>
 
-      {goalsLoading ? (
-        <p>Loading your savings goals...</p>
-      ) : savingsGoals.length === 0 ? (
-        <div className="goal-empty-state">
-          <h3>🌱 Every big dream starts small.</h3>
-          <p>Create your first savings goal and take that first step.</p>
-        </div>
-      ) : (
-        savingsGoals.map((goal) => {
-          const progress = Math.min(
-            100,
-            Math.max(
-              0,
-              (Number(goal.savedAmount) / Number(goal.targetAmount)) * 100
-            )
-          )
-
-          return (
-            <div className="goal-item" key={goal._id}>
-              <div className="goal-heading">
-                <span>🎯 {goal.name}</span>
-                <strong>{progress.toFixed(1)}%</strong>
-              </div>
-
-              <div className="progress-track">
-                <div
-                  className="progress-fill green-fill"
-                  style={{ width: `${progress}%` }}
+            <div className="form-grid">
+              <div className="form-group">
+                <label>Transaction Name *</label>
+                <input
+                  type="text"
+                  name="name"
+                  placeholder="e.g. Monthly Salary"
+                  value={formData.name}
+                  onChange={handleFormChange}
+                  required
                 />
               </div>
 
-              <div className="goal-footer">
-                <span>Rs. {formatAmount(goal.savedAmount)} saved</span>
-                <span>Target Rs. {formatAmount(goal.targetAmount)}</span>
+              <div className="form-group">
+                <label>Amount (Rs.) *</label>
+                <input
+                  type="number"
+                  name="amount"
+                  placeholder="Enter amount"
+                  min="0.01"
+                  step="0.01"
+                  value={formData.amount}
+                  onChange={handleFormChange}
+                  required
+                />
               </div>
 
-              <p>Every small step counts. Keep going!</p>
+              <div className="form-group">
+                <label>Transaction Type *</label>
+                <select
+                  name="type"
+                  value={formData.type}
+                  onChange={handleFormChange}
+                >
+                  <option value="income">Income</option>
+                  <option value="expense">Expense</option>
+                  <option value="saving">Saving</option>
+                </select>
+              </div>
 
-<button
-  type="button"
-  className="add-goal-button"
-  onClick={() => {
-    setAddingMoneyGoalId(
-      addingMoneyGoalId === goal._id ? null : goal._id
-    )
-    setAddMoneyAmount('')
-    setAddMoneyError('')
-  }}
->
-  + Add Money
-</button>
+              <div className="form-group">
+                <label>Category *</label>
+                <input
+                  type="text"
+                  name="category"
+                  placeholder="e.g. Salary, Food, Transport"
+                  value={formData.category}
+                  onChange={handleFormChange}
+                  required
+                />
+              </div>
 
-{addingMoneyGoalId === goal._id && (
-  <form
-    className="transaction-form"
-    onSubmit={(e) => {
-      e.preventDefault()
-      handleAddMoney(goal)
-    }}
-  >
-    <div className="form-group">
-      <label>Amount to add (Rs.)</label>
-      <input
-        type="number"
-        min="0.01"
-        step="0.01"
-        placeholder="Enter amount"
-        value={addMoneyAmount}
-        onChange={(e) => setAddMoneyAmount(e.target.value)}
-        required
-      />
-    </div>
+              <div className="form-group">
+                <label>Date *</label>
+                <input
+                  type="date"
+                  name="date"
+                  value={formData.date}
+                  onChange={handleFormChange}
+                  required
+                />
+              </div>
 
-    {addMoneyError && (
-      <p className="form-error">{addMoneyError}</p>
-    )}
+              <div className="form-group">
+                <label>Description</label>
+                <input
+                  type="text"
+                  name="description"
+                  placeholder="Optional description"
+                  value={formData.description}
+                  onChange={handleFormChange}
+                />
+              </div>
+            </div>
 
-    <button
-      type="submit"
-      className="save-transaction-button"
-      disabled={addingMoney}
-    >
-      {addingMoney ? 'Adding...' : 'Add to Savings'}
-    </button>
-  </form>
+            {formError && (
+              <p className="form-error">{formError}</p>
+            )}
+
+            <button
+              type="submit"
+              className="save-transaction-button"
+              disabled={saving}
+            >
+              {saving
+                ? (editingId ? 'Updating...' : 'Saving...')
+                : (editingId ? 'Update Transaction' : 'Save Transaction')}
+            </button>
+          </form>
+        )}
+
+        <div className="transaction-filters">
+          <input
+            type="text"
+            placeholder="Search transactions..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+
+          <select
+            value={filterType}
+            onChange={(e) => setFilterType(e.target.value)}
+          >
+            <option value="all">All Transactions</option>
+            <option value="income">Income</option>
+            <option value="expense">Expense</option>
+            <option value="saving">Saving</option>
+          </select>
+        </div>
+
+        <div className="transaction-summary">
+          <div>
+            <span>Total Transactions</span>
+            <h2>{transactions.length}</h2>
+          </div>
+
+          <div>
+            <span>Total Income</span>
+            <h2>Rs. {formatAmount(totalIncome)}</h2>
+          </div>
+
+          <div>
+            <span>Total Expenses</span>
+            <h2>Rs. {formatAmount(totalExpenses)}</h2>
+          </div>
+        </div>
+
+        <div className="transaction-list">
+  {transactionLoadError ? (
+    <p className="form-error">{transactionLoadError}</p>
+  ) : loading ? (
+    <p>Loading transactions...</p>
+          ) : transactions.length === 0 ? (
+            <p>No transactions found. Add your first transaction!</p>
+          ) : filteredTransactions.length === 0 ? (
+            <p>No matching transactions found.</p>
+          ) : (
+            [...filteredTransactions]
+              .sort((a, b) => new Date(b.date) - new Date(a.date))
+              .map(renderTransaction)
+          )}
+        </div>
+      </div>
+    </section>
+  )
+    // Render Savings Goals Page
+  const renderSavingsGoals = () => (
+    <section className="dashboard-grid">
+      <div
+        className="panel transactions-panel"
+        style={{ gridColumn: '1 / -1' }}
+      >
+        <div className="panel-heading">
+          <div>
+            <h3>My Savings Goals</h3>
+            <p>Every little step brings you closer to your dreams.</p>
+          </div>
+
+          <div className="notification-setting">
+            <label>
+              <input
+                type="checkbox"
+                checked={savingsNotificationsEnabled}
+                onChange={(e) =>
+                  setSavingsNotificationsEnabled(e.target.checked)
+                }
+              />
+              Enable Savings Notifications
+            </label>
+          </div>
+
+          <button
+            className="add-transaction-button"
+            onClick={() => {
+              if (showGoalForm) {
+                handleCancelSavingsGoal()
+              } else {
+                setShowGoalForm(true)
+                setGoalError('')
+              }
+            }}
+          >
+            {showGoalForm ? '✕ Cancel' : '+ Create Goal'}
+          </button>
+        </div>
+
+        {savingsMilestoneMessage && (
+          <div className="savings-milestone-notification">
+            <p>{savingsMilestoneMessage}</p>
+            <button
+              type="button"
+              onClick={() => setSavingsMilestoneMessage('')}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+{goalsLoadError && (
+  <p className="form-error">{goalsLoadError}</p>
 )}
 
-<div className="transaction-actions">
-  <button
-    className="edit-transaction-button"
-    onClick={() => handleEditSavingsGoal(goal)}
-  >
-    Edit
-  </button>
+        {showGoalForm && (
+          <form
+            className="transaction-form"
+            onSubmit={handleAddSavingsGoal}
+          >
+            <h3>
+              {editingGoalId ? 'Edit Savings Goal' : 'Create a Savings Goal'}
+            </h3>
 
-  <button
-    className="delete-transaction-button"
-    onClick={() => handleDeleteSavingsGoal(goal._id)}
-  >
-    Delete
-  </button>
-</div>
+            <div className="form-grid">
+              <div className="form-group">
+                <label>Goal Name *</label>
+                <input
+                  type="text"
+                  name="name"
+                  placeholder="e.g. New Laptop"
+                  value={goalFormData.name}
+                  onChange={handleGoalFormChange}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Target Amount (Rs.) *</label>
+                <input
+                  type="number"
+                  name="targetAmount"
+                  placeholder="Enter target amount"
+                  min="1"
+                  value={goalFormData.targetAmount}
+                  onChange={handleGoalFormChange}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Already Saved (Rs.)</label>
+                <input
+                  type="number"
+                  name="savedAmount"
+                  min="0"
+                  value={goalFormData.savedAmount}
+                  onChange={handleGoalFormChange}
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Target Date</label>
+                <input
+                  type="date"
+                  name="targetDate"
+                  value={goalFormData.targetDate}
+                  onChange={handleGoalFormChange}
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Category</label>
+                <select
+                  name="category"
+                  value={goalFormData.category}
+                  onChange={handleGoalFormChange}
+                >
+                  <option value="Other">Other</option>
+                  <option value="Emergency Fund">Emergency Fund</option>
+                  <option value="Technology">Technology</option>
+                  <option value="Education">Education</option>
+                  <option value="Travel">Travel</option>
+                  <option value="Vehicle">Vehicle</option>
+                  <option value="Home">Home</option>
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label>Description</label>
+                <input
+                  type="text"
+                  name="description"
+                  placeholder="Optional description"
+                  value={goalFormData.description}
+                  onChange={handleGoalFormChange}
+                />
+              </div>
             </div>
-            
-          )
-        })
-      )}
-    </div>
-  </section>
-)
 
+            {goalError && (
+              <p className="form-error">{goalError}</p>
+            )}
 
+            <button
+              type="submit"
+              className="save-transaction-button"
+              disabled={goalSaving}
+            >
+              {goalSaving
+                ? (editingGoalId ? 'Updating...' : 'Creating...')
+                : (editingGoalId
+                    ? 'Update Savings Goal'
+                    : 'Create Savings Goal')}
+            </button>
+          </form>
+        )}
+
+        {goalsLoading ? (
+          <p>Loading your savings goals...</p>
+        ) : savingsGoals.length === 0 ? (
+          <div className="goal-empty-state">
+            <h3>🌱 Every big dream starts small.</h3>
+            <p>Create your first savings goal and take that first step.</p>
+          </div>
+        ) : (
+          savingsGoals.map((goal) => {
+            const target = Number(goal.targetAmount) || 0
+            const saved = Number(goal.savedAmount) || 0
+
+            const progress = target > 0
+              ? Math.min(100, Math.max(0, (saved / target) * 100))
+              : 0
+
+            return (
+              <div className="goal-item" key={goal._id}>
+                <div className="goal-heading">
+                  <span>🎯 {goal.name}</span>
+                  <strong>{progress.toFixed(1)}%</strong>
+                </div>
+
+                <div className="progress-track">
+                  <div
+                    className="progress-fill green-fill"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+
+                <div className="goal-footer">
+                  <span>Rs. {formatAmount(saved)} saved</span>
+                  <span>Target Rs. {formatAmount(target)}</span>
+                </div>
+
+                <p>Every small step counts. Keep going!</p>
+
+                <button
+                  type="button"
+                  className="add-goal-button"
+                  disabled={progress >= 100}
+                  onClick={() => {
+                    setAddingMoneyGoalId(
+                      addingMoneyGoalId === goal._id ? null : goal._id
+                    )
+                    setAddMoneyAmount('')
+                    setAddMoneyError('')
+                  }}
+                >
+                  {progress >= 100 ? 'Goal Completed ✓' : '+ Add Money'}
+                </button>
+
+                {addingMoneyGoalId === goal._id && progress < 100 && (
+                  <form
+                    className="transaction-form"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      handleAddMoney(goal)
+                    }}
+                  >
+                    <div className="form-group">
+                      <label>Amount to add (Rs.)</label>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        placeholder="Enter amount"
+                        value={addMoneyAmount}
+                        onChange={(e) => setAddMoneyAmount(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    {addMoneyError && (
+                      <p className="form-error">{addMoneyError}</p>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="save-transaction-button"
+                      disabled={addingMoney}
+                    >
+                      {addingMoney ? 'Adding...' : 'Add to Savings'}
+                    </button>
+                  </form>
+                )}
+
+                <div className="transaction-actions">
+                  <button
+                    className="edit-transaction-button"
+                    onClick={() => handleEditSavingsGoal(goal)}
+                  >
+                    Edit
+                  </button>
+
+                  <button
+                    className="delete-transaction-button"
+                    onClick={() => handleDeleteSavingsGoal(goal._id)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+    </section>
+  )
+
+  // Other Pages
   const renderOtherPage = () => (
-    <section className="panel" style={{ padding: '40px', marginTop: '30px' }}>
+    <section
+      className="panel"
+      style={{ padding: '40px', marginTop: '30px' }}
+    >
       <h2>{activePage}</h2>
       <p>This section is coming soon. Stay tuned!</p>
     </section>
   )
 
+  // Show Login Page
+  if (!currentUser) {
+    return <Auth onAuthSuccess={handleAuthSuccess} />
+  }
+
+  // Main Dashboard
   return (
     <div className="app">
       <aside className="sidebar">
@@ -1157,15 +1367,33 @@ const renderSavingsGoals = () => (
           </div>
 
           <div className="profile">
-            <div className="avatar">JL</div>
+            <div className="avatar">{userInitials}</div>
 
             <div>
-              <strong>My Account</strong>
-              <span>Personal Finance</span>
+              <strong>{userName}</strong>
+              <span>{userEmail}</span>
             </div>
 
-            <span className="profile-more">•••</span>
-          </div>
+            <button
+  type="button"
+  className="profile-more"
+  onClick={() => setShowProfileMenu(!showProfileMenu)}
+  aria-label="Open profile menu"
+>
+  •••
+</button>
+
+          {showProfileMenu && (
+  <div className="profile-menu">
+    <p>Signed in as</p>
+    <span>{userEmail}</span>
+
+    <button type="button" onClick={handleLogout}>
+      Logout
+    </button>
+  </div>
+)}
+        </div>
         </div>
       </aside>
 
@@ -1195,24 +1423,43 @@ const renderSavingsGoals = () => (
               API {apiStatus}
             </div>
 
-            <button className="icon-button" aria-label="Notifications">
+            <button
+              className="icon-button"
+              aria-label="Notifications"
+            >
               ♧
             </button>
 
-            <div className="avatar">JL</div>
+            <button
+              className="logout-button"
+              onClick={handleLogout}
+            >
+              Logout
+            </button>
           </div>
         </header>
 
-        
-{activePage === 'Overview' && renderOverview()}
+        {activePage === 'Overview' && renderOverview()}
 
 {activePage === 'Transactions' && renderTransactions()}
 
 {activePage === 'Savings Goals' && renderSavingsGoals()}
 
-{!['Overview', 'Transactions', 'Savings Goals'].includes(activePage) &&
-  renderOtherPage()}
+{activePage === 'Spending Insights' && (
+  <SpendingInsights transactions={transactions} />
+)}
 
+{activePage === 'Reports' && (
+  <Reports transactions={transactions} />
+)}
+
+{![
+  'Overview',
+  'Transactions',
+  'Savings Goals',
+  'Spending Insights',
+  'Reports'
+].includes(activePage) && renderOtherPage()}
 
         <footer className="footer">
           <span>© 2026 PaisaPath. Your money, your journey.</span>

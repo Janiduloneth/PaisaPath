@@ -9,7 +9,12 @@ import {
   deleteTransaction,
 } from '../controllers/transactionController.js';
 
+import protect from '../middleware/authMiddleware.js';
+
 const router = express.Router();
+
+// Protect all transaction routes
+router.use(protect);
 
 // Create Transaction
 router.post('/', createTransaction);

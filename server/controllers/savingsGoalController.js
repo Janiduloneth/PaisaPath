@@ -1,17 +1,39 @@
 
+import mongoose from 'mongoose';
 import SavingsGoal from '../models/SavingsGoal.js';
 
 // Create a savings goal
 export const createSavingsGoal = async (req, res) => {
   try {
-    const goal = await SavingsGoal.create(req.body);
+    const {
+      name,
+      targetAmount,
+      savedAmount,
+      targetDate,
+      category,
+      description,
+    } = req.body;
 
-    res.status(201).json({
+    const goal = await SavingsGoal.create({
+      user: req.user._id,
+      name,
+      targetAmount,
+      savedAmount,
+      targetDate,
+      category,
+      description,
+    });
+
+    return res.status(201).json({
+      success: true,
       message: 'Savings goal created successfully',
       goal,
     });
   } catch (error) {
-    res.status(400).json({
+    console.error('CREATE SAVINGS GOAL ERROR:', error);
+
+    return res.status(400).json({
+      success: false,
       message: error.message,
     });
   }
@@ -20,12 +42,21 @@ export const createSavingsGoal = async (req, res) => {
 // Get all savings goals
 export const getSavingsGoals = async (req, res) => {
   try {
-    const goals = await SavingsGoal.find().sort({ createdAt: -1 });
+    const goals = await SavingsGoal.find({
+      user: req.user._id,
+    }).sort({ createdAt: -1 });
 
-    res.status(200).json(goals);
+    return res.status(200).json({
+      success: true,
+      count: goals.length,
+      goals,
+    });
   } catch (error) {
-    res.status(500).json({
-      message: error.message,
+    console.error('GET SAVINGS GOALS ERROR:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to retrieve savings goals.',
     });
   }
 };
@@ -33,18 +64,32 @@ export const getSavingsGoals = async (req, res) => {
 // Get one savings goal
 export const getSavingsGoalById = async (req, res) => {
   try {
-    const goal = await SavingsGoal.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid savings goal ID.',
+      });
+    }
+
+    const goal = await SavingsGoal.findOne({
+      _id: req.params.id,
+      user: req.user._id,
+    });
 
     if (!goal) {
       return res.status(404).json({
+        success: false,
         message: 'Savings goal not found',
       });
     }
 
-    res.status(200).json(goal);
+    return res.status(200).json(goal);
   } catch (error) {
-    res.status(400).json({
-      message: error.message,
+    console.error('GET SAVINGS GOAL ERROR:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to retrieve savings goal.',
     });
   }
 };
@@ -52,24 +97,58 @@ export const getSavingsGoalById = async (req, res) => {
 // Update a savings goal
 export const updateSavingsGoal = async (req, res) => {
   try {
-    const goal = await SavingsGoal.findByIdAndUpdate(
-      req.params.id,
-      req.body,
-      { new: true, runValidators: true }
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid savings goal ID.',
+      });
+    }
+
+    const {
+      name,
+      targetAmount,
+      savedAmount,
+      targetDate,
+      category,
+      description,
+    } = req.body;
+
+    const goal = await SavingsGoal.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        user: req.user._id,
+      },
+      {
+        name,
+        targetAmount,
+        savedAmount,
+        targetDate,
+        category,
+        description,
+      },
+      {
+        new: true,
+        runValidators: true,
+      }
     );
 
     if (!goal) {
       return res.status(404).json({
+        success: false,
         message: 'Savings goal not found',
       });
     }
 
-    res.status(200).json({
+    return res.status(200).json({
+      success: true,
       message: 'Savings goal updated successfully',
       goal,
     });
   } catch (error) {
-    res.status(400).json({
+    console.error('UPDATE SAVINGS GOAL ERROR:', error);
+
+    return res.status(400).json({
+      success: false,
       message: error.message,
     });
   }
@@ -78,20 +157,35 @@ export const updateSavingsGoal = async (req, res) => {
 // Delete a savings goal
 export const deleteSavingsGoal = async (req, res) => {
   try {
-    const goal = await SavingsGoal.findByIdAndDelete(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid savings goal ID.',
+      });
+    }
+
+    const goal = await SavingsGoal.findOneAndDelete({
+      _id: req.params.id,
+      user: req.user._id,
+    });
 
     if (!goal) {
       return res.status(404).json({
+        success: false,
         message: 'Savings goal not found',
       });
     }
 
-    res.status(200).json({
+    return res.status(200).json({
+      success: true,
       message: 'Savings goal deleted successfully',
     });
   } catch (error) {
-    res.status(400).json({
-      message: error.message,
+    console.error('DELETE SAVINGS GOAL ERROR:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to delete savings goal.',
     });
   }
 };

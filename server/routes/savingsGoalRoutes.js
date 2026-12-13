@@ -9,7 +9,12 @@ import {
   deleteSavingsGoal,
 } from '../controllers/savingsGoalController.js';
 
+import protect from '../middleware/authMiddleware.js';
+
 const router = express.Router();
+
+// Protect all savings goal routes
+router.use(protect);
 
 // Create a savings goal
 router.post('/', createSavingsGoal);
