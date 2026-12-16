@@ -1,27 +1,97 @@
 
-import mongoose from 'mongoose';
 import Transaction from '../models/Transaction.js';
+import {
+  isPlainObject,
+  isValidObjectId,
+  parseDateValue,
+  parseOptionalString,
+  parsePositiveAmount,
+  parseRequiredString,
+  parseTransactionType,
+} from '../utils/validation.js';
+
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
 // Create Transaction
 export const createTransaction = async (req, res) => {
   try {
-    const {
-      name,
-      amount,
-      category,
-      type,
-      date,
-      description,
-    } = req.body;
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid request body.',
+      });
+    }
+
+    const { name, amount, category, type, date, description } = req.body;
+
+    const parsedName = parseRequiredString(name, 'Transaction name', {
+      minLength: 1,
+      maxLength: 120,
+    });
+    if (parsedName.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedName.error,
+      });
+    }
+
+    const parsedAmount = parsePositiveAmount(amount, 'Amount');
+    if (parsedAmount.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedAmount.error,
+      });
+    }
+
+    const parsedCategory = parseRequiredString(category, 'Category', {
+      minLength: 1,
+      maxLength: 80,
+    });
+    if (parsedCategory.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedCategory.error,
+      });
+    }
+
+    const parsedType = parseTransactionType(type);
+    if (parsedType.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedType.error,
+      });
+    }
+
+    const parsedDate = parseDateValue(date, 'Date', {
+      allowNull: false,
+      defaultNow: true,
+    });
+    if (parsedDate.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedDate.error,
+      });
+    }
+
+    const parsedDescription = parseOptionalString(description, 'Description', {
+      maxLength: 500,
+      defaultValue: '',
+    });
+    if (parsedDescription.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedDescription.error,
+      });
+    }
 
     const transaction = await Transaction.create({
       user: req.user._id,
-      name,
-      amount,
-      category,
-      type,
-      date,
-      description,
+      name: parsedName.value,
+      amount: parsedAmount.value,
+      category: parsedCategory.value,
+      type: parsedType.value,
+      date: parsedDate.value,
+      description: parsedDescription.value,
     });
 
     return res.status(201).json({
@@ -30,11 +100,18 @@ export const createTransaction = async (req, res) => {
       data: transaction,
     });
   } catch (error) {
-    console.error('CREATE TRANSACTION ERROR:', error);
+    console.error('CREATE TRANSACTION ERROR:', error.message);
 
-    return res.status(400).json({
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid transaction data.',
+      });
+    }
+
+    return res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Failed to create transaction.',
     });
   }
 };
@@ -46,6 +123,7 @@ export const getTransactions = async (req, res) => {
       user: req.user._id,
     }).sort({
       date: -1,
+      createdAt: -1,
     });
 
     return res.status(200).json({
@@ -54,7 +132,7 @@ export const getTransactions = async (req, res) => {
       data: transactions,
     });
   } catch (error) {
-    console.error('GET TRANSACTIONS ERROR:', error);
+    console.error('GET TRANSACTIONS ERROR:', error.message);
 
     return res.status(500).json({
       success: false,
@@ -66,7 +144,7 @@ export const getTransactions = async (req, res) => {
 // Get Single Transaction
 export const getTransactionById = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid transaction ID.',
@@ -90,7 +168,7 @@ export const getTransactionById = async (req, res) => {
       data: transaction,
     });
   } catch (error) {
-    console.error('GET SINGLE TRANSACTION ERROR:', error);
+    console.error('GET SINGLE TRANSACTION ERROR:', error.message);
 
     return res.status(500).json({
       success: false,
@@ -102,35 +180,114 @@ export const getTransactionById = async (req, res) => {
 // Update Transaction
 export const updateTransaction = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid transaction ID.',
       });
     }
 
-    const {
-      name,
-      amount,
-      category,
-      type,
-      date,
-      description,
-    } = req.body;
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid request body.',
+      });
+    }
+
+    const updateFields = {};
+
+    if (hasOwn(req.body, 'name')) {
+      const parsedName = parseRequiredString(req.body.name, 'Transaction name', {
+        minLength: 1,
+        maxLength: 120,
+      });
+      if (parsedName.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedName.error,
+        });
+      }
+      updateFields.name = parsedName.value;
+    }
+
+    if (hasOwn(req.body, 'amount')) {
+      const parsedAmount = parsePositiveAmount(req.body.amount, 'Amount');
+      if (parsedAmount.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedAmount.error,
+        });
+      }
+      updateFields.amount = parsedAmount.value;
+    }
+
+    if (hasOwn(req.body, 'category')) {
+      const parsedCategory = parseRequiredString(req.body.category, 'Category', {
+        minLength: 1,
+        maxLength: 80,
+      });
+      if (parsedCategory.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedCategory.error,
+        });
+      }
+      updateFields.category = parsedCategory.value;
+    }
+
+    if (hasOwn(req.body, 'type')) {
+      const parsedType = parseTransactionType(req.body.type);
+      if (parsedType.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedType.error,
+        });
+      }
+      updateFields.type = parsedType.value;
+    }
+
+    if (hasOwn(req.body, 'date')) {
+      const parsedDate = parseDateValue(req.body.date, 'Date', {
+        allowNull: false,
+        defaultNow: false,
+      });
+      if (parsedDate.error || !parsedDate.value) {
+        return res.status(400).json({
+          success: false,
+          message: parsedDate.error || 'Date must be a valid date.',
+        });
+      }
+      updateFields.date = parsedDate.value;
+    }
+
+    if (hasOwn(req.body, 'description')) {
+      const parsedDescription = parseOptionalString(
+        req.body.description,
+        'Description',
+        { maxLength: 500, defaultValue: '' }
+      );
+      if (parsedDescription.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedDescription.error,
+        });
+      }
+      updateFields.description = parsedDescription.value;
+    }
+
+    if (Object.keys(updateFields).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No valid fields provided to update.',
+      });
+    }
 
     const transaction = await Transaction.findOneAndUpdate(
       {
         _id: req.params.id,
         user: req.user._id,
       },
-      {
-        name,
-        amount,
-        category,
-        type,
-        date,
-        description,
-      },
+      { $set: updateFields },
       {
         new: true,
         runValidators: true,
@@ -150,11 +307,18 @@ export const updateTransaction = async (req, res) => {
       data: transaction,
     });
   } catch (error) {
-    console.error('UPDATE TRANSACTION ERROR:', error);
+    console.error('UPDATE TRANSACTION ERROR:', error.message);
 
-    return res.status(400).json({
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid transaction data.',
+      });
+    }
+
+    return res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Failed to update transaction.',
     });
   }
 };
@@ -162,7 +326,7 @@ export const updateTransaction = async (req, res) => {
 // Delete Transaction
 export const deleteTransaction = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid transaction ID.',
@@ -186,7 +350,7 @@ export const deleteTransaction = async (req, res) => {
       message: 'Transaction deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE TRANSACTION ERROR:', error);
+    console.error('DELETE TRANSACTION ERROR:', error.message);
 
     return res.status(500).json({
       success: false,

@@ -1,10 +1,27 @@
 
-import mongoose from 'mongoose';
 import SavingsGoal from '../models/SavingsGoal.js';
+import {
+  isPlainObject,
+  isValidObjectId,
+  parseDateValue,
+  parseNonNegativeAmount,
+  parseOptionalString,
+  parsePositiveAmount,
+  parseRequiredString,
+} from '../utils/validation.js';
+
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
 // Create a savings goal
 export const createSavingsGoal = async (req, res) => {
   try {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid request body.',
+      });
+    }
+
     const {
       name,
       targetAmount,
@@ -14,14 +31,86 @@ export const createSavingsGoal = async (req, res) => {
       description,
     } = req.body;
 
+    const parsedName = parseRequiredString(name, 'Goal name', {
+      minLength: 1,
+      maxLength: 120,
+    });
+    if (parsedName.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedName.error,
+      });
+    }
+
+    const parsedTarget = parsePositiveAmount(targetAmount, 'Target amount', {
+      min: 1,
+    });
+    if (parsedTarget.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedTarget.error,
+      });
+    }
+
+    const parsedSaved =
+      savedAmount === undefined
+        ? { value: 0 }
+        : parseNonNegativeAmount(savedAmount, 'Saved amount');
+    if (parsedSaved.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedSaved.error,
+      });
+    }
+
+    if (parsedSaved.value > parsedTarget.value) {
+      return res.status(400).json({
+        success: false,
+        message: 'Saved amount cannot exceed the target amount.',
+      });
+    }
+
+    const parsedTargetDate =
+      targetDate === undefined
+        ? { value: null }
+        : parseDateValue(targetDate, 'Target date', { allowNull: true });
+    if (parsedTargetDate.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedTargetDate.error,
+      });
+    }
+
+    const parsedCategory = parseOptionalString(category, 'Category', {
+      maxLength: 80,
+      defaultValue: 'Other',
+    });
+    if (parsedCategory.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedCategory.error,
+      });
+    }
+
+    const parsedDescription = parseOptionalString(description, 'Description', {
+      maxLength: 500,
+      defaultValue: '',
+    });
+    if (parsedDescription.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedDescription.error,
+      });
+    }
+
     const goal = await SavingsGoal.create({
       user: req.user._id,
-      name,
-      targetAmount,
-      savedAmount,
-      targetDate,
-      category,
-      description,
+      name: parsedName.value,
+      targetAmount: parsedTarget.value,
+      savedAmount: parsedSaved.value,
+      targetDate: parsedTargetDate.value,
+      category: parsedCategory.value,
+      description: parsedDescription.value,
     });
 
     return res.status(201).json({
@@ -30,11 +119,18 @@ export const createSavingsGoal = async (req, res) => {
       goal,
     });
   } catch (error) {
-    console.error('CREATE SAVINGS GOAL ERROR:', error);
+    console.error('CREATE SAVINGS GOAL ERROR:', error.message);
 
-    return res.status(400).json({
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid savings goal data.',
+      });
+    }
+
+    return res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Failed to create savings goal.',
     });
   }
 };
@@ -52,7 +148,7 @@ export const getSavingsGoals = async (req, res) => {
       goals,
     });
   } catch (error) {
-    console.error('GET SAVINGS GOALS ERROR:', error);
+    console.error('GET SAVINGS GOALS ERROR:', error.message);
 
     return res.status(500).json({
       success: false,
@@ -64,7 +160,7 @@ export const getSavingsGoals = async (req, res) => {
 // Get one savings goal
 export const getSavingsGoalById = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid savings goal ID.',
@@ -79,13 +175,16 @@ export const getSavingsGoalById = async (req, res) => {
     if (!goal) {
       return res.status(404).json({
         success: false,
-        message: 'Savings goal not found',
+        message: 'Savings goal not found.',
       });
     }
 
-    return res.status(200).json(goal);
+    return res.status(200).json({
+      success: true,
+      goal,
+    });
   } catch (error) {
-    console.error('GET SAVINGS GOAL ERROR:', error);
+    console.error('GET SAVINGS GOAL ERROR:', error.message);
 
     return res.status(500).json({
       success: false,
@@ -94,38 +193,155 @@ export const getSavingsGoalById = async (req, res) => {
   }
 };
 
-// Update a savings goal
+// Update a savings goal (handles both full goal edits and Add Money updates)
 export const updateSavingsGoal = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid savings goal ID.',
       });
     }
 
-    const {
-      name,
-      targetAmount,
-      savedAmount,
-      targetDate,
-      category,
-      description,
-    } = req.body;
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid request body.',
+      });
+    }
+
+    const updateFields = {};
+
+    if (hasOwn(req.body, 'name')) {
+      const parsedName = parseRequiredString(req.body.name, 'Goal name', {
+        minLength: 1,
+        maxLength: 120,
+      });
+      if (parsedName.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedName.error,
+        });
+      }
+      updateFields.name = parsedName.value;
+    }
+
+    if (hasOwn(req.body, 'targetAmount')) {
+      const parsedTarget = parsePositiveAmount(
+        req.body.targetAmount,
+        'Target amount',
+        { min: 1 }
+      );
+      if (parsedTarget.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedTarget.error,
+        });
+      }
+      updateFields.targetAmount = parsedTarget.value;
+    }
+
+    if (hasOwn(req.body, 'savedAmount')) {
+      const parsedSaved = parseNonNegativeAmount(
+        req.body.savedAmount,
+        'Saved amount'
+      );
+      if (parsedSaved.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedSaved.error,
+        });
+      }
+      updateFields.savedAmount = parsedSaved.value;
+    }
+
+    if (hasOwn(req.body, 'targetDate')) {
+      const parsedTargetDate = parseDateValue(
+        req.body.targetDate,
+        'Target date',
+        { allowNull: true }
+      );
+      if (parsedTargetDate.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedTargetDate.error,
+        });
+      }
+      updateFields.targetDate = parsedTargetDate.value ?? null;
+    }
+
+    if (hasOwn(req.body, 'category')) {
+      const parsedCategory = parseOptionalString(
+        req.body.category,
+        'Category',
+        { maxLength: 80, defaultValue: 'Other' }
+      );
+      if (parsedCategory.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedCategory.error,
+        });
+      }
+      updateFields.category = parsedCategory.value;
+    }
+
+    if (hasOwn(req.body, 'description')) {
+      const parsedDescription = parseOptionalString(
+        req.body.description,
+        'Description',
+        { maxLength: 500, defaultValue: '' }
+      );
+      if (parsedDescription.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedDescription.error,
+        });
+      }
+      updateFields.description = parsedDescription.value;
+    }
+
+    if (Object.keys(updateFields).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No valid fields provided to update.',
+      });
+    }
+
+    const existingGoal = await SavingsGoal.findOne({
+      _id: req.params.id,
+      user: req.user._id,
+    });
+
+    if (!existingGoal) {
+      return res.status(404).json({
+        success: false,
+        message: 'Savings goal not found.',
+      });
+    }
+
+    const effectiveTargetAmount =
+      updateFields.targetAmount !== undefined
+        ? updateFields.targetAmount
+        : existingGoal.targetAmount;
+
+    const effectiveSavedAmount =
+      updateFields.savedAmount !== undefined
+        ? updateFields.savedAmount
+        : existingGoal.savedAmount;
+
+    if (effectiveSavedAmount > effectiveTargetAmount) {
+      return res.status(400).json({
+        success: false,
+        message: 'Saved amount cannot exceed the target amount.',
+      });
+    }
 
     const goal = await SavingsGoal.findOneAndUpdate(
       {
         _id: req.params.id,
         user: req.user._id,
       },
-      {
-        name,
-        targetAmount,
-        savedAmount,
-        targetDate,
-        category,
-        description,
-      },
+      { $set: updateFields },
       {
         new: true,
         runValidators: true,
@@ -135,7 +351,7 @@ export const updateSavingsGoal = async (req, res) => {
     if (!goal) {
       return res.status(404).json({
         success: false,
-        message: 'Savings goal not found',
+        message: 'Savings goal not found.',
       });
     }
 
@@ -145,11 +361,18 @@ export const updateSavingsGoal = async (req, res) => {
       goal,
     });
   } catch (error) {
-    console.error('UPDATE SAVINGS GOAL ERROR:', error);
+    console.error('UPDATE SAVINGS GOAL ERROR:', error.message);
 
-    return res.status(400).json({
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid savings goal data.',
+      });
+    }
+
+    return res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Failed to update savings goal.',
     });
   }
 };
@@ -157,7 +380,7 @@ export const updateSavingsGoal = async (req, res) => {
 // Delete a savings goal
 export const deleteSavingsGoal = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid savings goal ID.',
@@ -172,7 +395,7 @@ export const deleteSavingsGoal = async (req, res) => {
     if (!goal) {
       return res.status(404).json({
         success: false,
-        message: 'Savings goal not found',
+        message: 'Savings goal not found.',
       });
     }
 
@@ -181,7 +404,7 @@ export const deleteSavingsGoal = async (req, res) => {
       message: 'Savings goal deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE SAVINGS GOAL ERROR:', error);
+    console.error('DELETE SAVINGS GOAL ERROR:', error.message);
 
     return res.status(500).json({
       success: false,

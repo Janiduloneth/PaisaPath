@@ -10,9 +10,13 @@
   -webkit-font-smoothing: antialiased;
   --green: #a5e6b5;
   --green-dark: #183e2b;
+  --bg: #101713;
+  --surface: #151e18;
   --panel: #19221d;
   --border: #29372f;
+  --text: #e9edf3;
   --muted: #929f96;
+  --danger: #ff8585;
 }
 
 * {
@@ -183,43 +187,66 @@ button {
 
 .profile-more {
   margin-left: auto;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  transition: 0.2s ease;
 }
+
+.profile-more:hover {
+  background: #24382a;
+  border-color: var(--border);
+  color: var(--green);
+}
+
 .profile-menu {
   position: absolute;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 10px);
   right: 0;
   min-width: 220px;
   padding: 16px;
   background: #1b2921;
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42);
   z-index: 100;
 }
 
 .profile-menu p {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .profile-menu span {
   display: block;
   margin-bottom: 14px;
   color: var(--text);
-  font-size: 14px;
+  font-size: 13px;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
 .profile-menu button {
   width: 100%;
-  padding: 10px;
-  border: none;
-  border-radius: 8px;
-  background: #ef4444;
-  color: white;
+  padding: 10px 14px;
+  border: 1px solid #a94444;
+  border-radius: 9px;
+  background: rgba(239, 68, 68, 0.14);
+  color: var(--danger);
   cursor: pointer;
+  font-size: 13px;
   font-weight: 600;
+  transition: 0.2s ease;
+}
+
+.profile-menu button:hover {
+  background: #dc4444;
+  color: #ffffff;
 }
 
 /* MAIN CONTENT */
@@ -234,19 +261,21 @@ button {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 35px;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 32px;
 }
 
 .breadcrumb {
   color: var(--muted);
   font-size: 11px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .topbar h1 {
   font-size: 29px;
   font-weight: 700;
-  margin-bottom: 7px;
+  margin-bottom: 6px;
 }
 
 .topbar p {
@@ -257,17 +286,26 @@ button {
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 17px;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .icon-button {
   width: 39px;
   height: 39px;
+  display: grid;
+  place-items: center;
   border: 1px solid var(--border);
   border-radius: 10px;
   color: var(--green);
   background: var(--panel);
-  font-size: 20px;
+  font-size: 18px;
+  transition: 0.2s ease;
+}
+
+.icon-button:hover {
+  background: #24382a;
+  border-color: #42634c;
 }
 
 /* BALANCE CARDS */
@@ -398,7 +436,13 @@ button {
   border: none;
   background: transparent;
   color: var(--green);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 600;
+  transition: color 0.2s ease;
+}
+
+.text-button:hover {
+  color: #d0f5d8;
 }
 
 .period-label {
@@ -553,23 +597,30 @@ button {
 }
 
 .transaction-info strong {
-  font-size: 11px;
-  margin-bottom: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 4px;
 }
 
 .transaction-info span {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .amount-income,
+.amount-saving,
 .amount-expense {
-  font-size: 11px;
+  font-size: 13px;
+  font-weight: 700;
   white-space: nowrap;
 }
 
 .amount-income {
   color: var(--green);
+}
+
+.amount-saving {
+  color: #93c5fd;
 }
 
 .amount-expense {
@@ -668,6 +719,13 @@ button {
   }
 }
 
+@media (max-width: 900px) {
+  .dashboard-grid,
+  .lower-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 700px) {
   .sidebar {
     width: 70px;
@@ -688,8 +746,7 @@ button {
   .brand h2,
   .brand span,
   .upgrade-card,
-  .profile > div:not(.avatar),
-  .profile-more {
+  .profile > div:not(.avatar):not(.profile-menu) {
     display: none;
   }
 
@@ -703,7 +760,21 @@ button {
   }
 
   .profile {
+    flex-direction: column;
     justify-content: center;
+    gap: 6px;
+  }
+
+  .profile-more {
+    margin-left: 0;
+    padding: 4px 8px;
+  }
+
+  .profile-menu {
+    left: 0;
+    right: auto;
+    min-width: 200px;
+    max-width: calc(100vw - 24px);
   }
 
   .main-content {
@@ -872,18 +943,21 @@ button {
 .form-group input,
 .form-group select {
   width: 100%;
-  padding: 13px;
+  padding: 12px 14px;
   border-radius: 9px;
   border: 1px solid rgba(255, 255, 255, 0.15);
   background: #18251f;
   color: white;
   font-size: 14px;
+  color-scheme: dark;
   outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .form-group input:focus,
 .form-group select:focus {
-  border-color: #16a36a;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(165, 230, 181, 0.09);
 }
 
 .form-error {
@@ -917,25 +991,6 @@ button {
     grid-template-columns: 1fr;
   }
 }
-.delete-transaction-button {
-  background: rgba(239, 68, 68, 0.12);
-  color: #ef4444;
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  padding: 8px 14px;
-  border-radius: 8px;
-  font-weight: 600;
-  cursor: pointer;
-  margin-left: 8px;
-}
-
-.delete-transaction-button:hover {
-  background: rgba(239, 68, 68, 0.22);
-}
-
-.transaction-actions {
-  display: flex;
-  align-items: center;
-}
 
 .transaction-filters {
   display: flex;
@@ -951,7 +1006,9 @@ button {
   background: #18251f;
   color: white;
   font-size: 14px;
+  color-scheme: dark;
   outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .transaction-filters input {
@@ -960,13 +1017,85 @@ button {
 
 .transaction-filters input:focus,
 .transaction-filters select:focus {
-  border-color: #16a36a;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(165, 230, 181, 0.09);
 }
 
 @media (max-width: 600px) {
   .transaction-filters {
     flex-direction: column;
   }
+}
+
+.goal-item > p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 12px 0 14px;
+}
+
+.goal-item .transaction-form {
+  margin: 14px 0 0;
+  padding: 18px;
+}
+
+.add-goal-button:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.savings-milestone-notification {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: rgba(165, 230, 181, 0.11);
+  border: 1px solid rgba(165, 230, 181, 0.32);
+}
+
+.savings-milestone-notification p {
+  color: #e9f7ed;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.savings-milestone-notification button {
+  padding: 7px 13px;
+  border-radius: 8px;
+  border: 1px solid #426b4d;
+  background: #223c2c;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 600;
+  transition: 0.2s ease;
+}
+
+.savings-milestone-notification button:hover {
+  background: #2f533d;
+}
+
+.goal-empty-state {
+  text-align: center;
+  padding: 38px 18px;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.goal-empty-state h3 {
+  color: #e8eee9;
+  font-size: 17px;
+  margin-bottom: 8px;
+}
+
+.goal-empty-state p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 /* Savings Goal Progress Bar */
@@ -989,6 +1118,7 @@ button {
 /* Savings Goal Action Buttons */
 .goal-item .transaction-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-top: 18px;
 }
@@ -1075,114 +1205,21 @@ button {
   }
 }
 .logout-button {
-  padding: 10px 18px;
-  border: none;
-  border-radius: 8px;
-  background: #ef4444;
-  color: white;
-  font-size: 14px;
+  padding: 9px 16px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.14);
+  color: #ff9a9a;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   transition: 0.2s ease;
 }
 
 .logout-button:hover {
-  background: #dc2626;
-}
-
-
-/* AUTHENTICATION PAGE */
-
-.auth-page {
-  min-height: 100vh;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 24px;
-  background: #f4f7fb;
-}
-
-.auth-card {
-  width: 100%;
-  max-width: 420px;
-  padding: 40px;
-  background: #ffffff;
-  border-radius: 18px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
-  text-align: center;
-}
-
-.auth-card h1 {
-  color: #2563eb;
-  font-size: 32px;
-  margin-bottom: 8px;
-}
-
-.auth-card h2 {
-  color: #172033;
-  margin: 28px 0 20px;
-}
-
-.auth-card > p {
-  color: #64748b;
-}
-
-.auth-card form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.auth-card input {
-  width: 100%;
-  padding: 13px 15px;
-  border: 1px solid #dbe2ea;
-  border-radius: 9px;
-  font-size: 15px;
-  outline: none;
-}
-
-.auth-card input:focus {
-  border-color: #2563eb;
-}
-
-.auth-card form button {
-  padding: 13px;
-  border: none;
-  border-radius: 9px;
-  background: #2563eb;
-  color: white;
-  font-size: 16px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.auth-card form button:hover {
-  background: #1d4ed8;
-}
-
-.auth-card form button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.auth-switch {
-  margin-top: 22px;
-  font-size: 14px;
-}
-
-.auth-switch button {
-  margin-left: 6px;
-  border: none;
-  background: none;
-  color: #2563eb;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.auth-error {
-  color: #dc2626 !important;
-  font-size: 14px;
+  background: #dc4444;
+  border-color: #dc4444;
+  color: #ffffff;
 }
 
 
@@ -2136,18 +2173,19 @@ button {
 .transaction-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .edit-transaction-button,
 .delete-transaction-button {
-  min-width: 96px;
-  padding: 12px 20px;
-  border-radius: 12px;
-  font-size: 15px;
+  min-width: 82px;
+  padding: 9px 16px;
+  border-radius: 10px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.25s ease;
+  transition: all 0.2s ease;
 }
 
 /* Edit Button */
@@ -2160,7 +2198,7 @@ button {
 .edit-transaction-button:hover {
   background: #319b6b;
   color: #ffffff;
-  transform: translateY(-2px);
+  transform: translateY(-1px);
   box-shadow: 0 5px 15px rgba(49, 155, 107, 0.2);
 }
 
@@ -2174,6 +2212,25 @@ button {
 .delete-transaction-button:hover {
   background: #dc4444;
   color: #ffffff;
-  transform: translateY(-2px);
+  transform: translateY(-1px);
   box-shadow: 0 5px 15px rgba(220, 68, 68, 0.2);
+}
+
+@media (max-width: 640px) {
+  .transaction-row {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .transaction-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .edit-transaction-button,
+  .delete-transaction-button {
+    min-width: 72px;
+    padding: 8px 13px;
+    font-size: 12px;
+  }
 }

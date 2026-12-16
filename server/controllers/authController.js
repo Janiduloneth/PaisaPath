@@ -2,6 +2,12 @@
 import User from '../models/User.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import {
+  isPlainObject,
+  parseEmail,
+  parsePassword,
+  parseRequiredString,
+} from '../utils/validation.js';
 
 // Generate JWT Token
 const generateToken = (id) => {
@@ -10,46 +16,65 @@ const generateToken = (id) => {
   }
 
   return jwt.sign(
-    { id },
+    { id: String(id) },
     process.env.JWT_SECRET,
-    { expiresIn: '7d' }
+    { algorithm: 'HS256', expiresIn: '7d' }
   );
 };
 
 // Register User
 export const registerUser = async (req, res) => {
   try {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid request body.',
+      });
+    }
+
     const { name, email, password } = req.body;
 
-    // Validate fields
-    if (!name || !email || !password) {
+    if (
+      name === undefined ||
+      email === undefined ||
+      password === undefined
+    ) {
       return res.status(400).json({
         success: false,
         message: 'Please fill in all fields.',
       });
     }
 
-    if (password.length < 8) {
+    const parsedName = parseRequiredString(name, 'Name', {
+      minLength: 1,
+      maxLength: 100,
+    });
+    if (parsedName.error) {
       return res.status(400).json({
         success: false,
-        message: 'Password must be at least 8 characters.',
+        message: parsedName.error,
       });
     }
 
-    // Normalize user details
-    const normalizedName = name.trim();
-    const normalizedEmail = email.trim().toLowerCase();
-
-    if (!normalizedName || !normalizedEmail) {
+    const parsedEmail = parseEmail(email);
+    if (parsedEmail.error) {
       return res.status(400).json({
         success: false,
-        message: 'Name and email cannot be empty.',
+        message: parsedEmail.error,
+      });
+    }
+
+    const parsedPassword = parsePassword(password, { isRegistration: true });
+    if (parsedPassword.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedPassword.error,
       });
     }
 
     // Check existing user
     const existingUser = await User.findOne({
-      email: normalizedEmail,
+      email: parsedEmail.value,
     });
 
     if (existingUser) {
@@ -60,12 +85,12 @@ export const registerUser = async (req, res) => {
     }
 
     // Hash password
-    const hashedPassword = await bcrypt.hash(password, 12);
+    const hashedPassword = await bcrypt.hash(parsedPassword.value, 12);
 
     // Create user
     const user = await User.create({
-      name: normalizedName,
-      email: normalizedEmail,
+      name: parsedName.value,
+      email: parsedEmail.value,
       password: hashedPassword,
     });
 
@@ -79,9 +104,15 @@ export const registerUser = async (req, res) => {
         email: user.email,
       },
     });
-
   } catch (error) {
-    console.error('Registration error:', error);
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'Email already registered.',
+      });
+    }
+
+    console.error('Registration error:', error.message);
 
     return res.status(500).json({
       success: false,
@@ -92,28 +123,52 @@ export const registerUser = async (req, res) => {
 
 // Login User
 export const loginUser = async (req, res) => {
-    console.log('LOGIN ROUTE HIT');
   try {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid request body.',
+      });
+    }
+
     const { email, password } = req.body;
 
     // Validate fields
-    if (!email || !password) {
+    if (
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
         message: 'Please enter email and password.',
       });
     }
 
-    // Normalize email
-    const normalizedEmail = email.trim().toLowerCase();
+    const parsedEmail = parseEmail(email);
+    if (parsedEmail.error) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter a valid email address.',
+      });
+    }
+
+    const parsedPassword = parsePassword(password, { isRegistration: false });
+    if (parsedPassword.error) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid email or password.',
+      });
+    }
 
     // Find user
     const user = await User.findOne({
-      email: normalizedEmail,
+      email: parsedEmail.value,
     }).select('+password');
 
     // Check password
-    if (!user || !(await bcrypt.compare(password, user.password))) {
+    if (!user || !(await bcrypt.compare(parsedPassword.value, user.password))) {
       return res.status(401).json({
         success: false,
         message: 'Invalid email or password.',
@@ -131,9 +186,8 @@ export const loginUser = async (req, res) => {
         email: user.email,
       },
     });
-
   } catch (error) {
-    console.error('Login error:', error);
+    console.error('Login error:', error.message);
 
     return res.status(500).json({
       success: false,
