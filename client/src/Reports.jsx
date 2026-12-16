@@ -4,6 +4,9 @@ import {
   getMonthKey,
   getYearKey,
   isWithinDateRange,
+  formatDisplayDate,
+  formatMonthLabel,
+  compareDatesDesc,
 } from './utils/dateUtils'
 
 const formatAmount = (amount) =>
@@ -20,7 +23,7 @@ function Reports({ transactions = [] }) {
     getMonthKey(today)
   )
   const [selectedYear, setSelectedYear] = useState(
-    String(today.getFullYear())
+    getYearKey(today)
   )
 
   const [startDate, setStartDate] = useState('')
@@ -88,16 +91,21 @@ const [endDate, setEndDate] = useState('')
   }, [transactions, reportType, selectedMonth, selectedYear, startDate, endDate])
 
   const reportTitle =
-  reportType === 'monthly'
-    ? new Date(`${selectedMonth}-01T12:00:00`).toLocaleDateString(
-        'en-US',
-        { month: 'long', year: 'numeric' }
-      )
-    : reportType === 'yearly'
-      ? selectedYear
-      : startDate && endDate
-        ? `${new Date(`${startDate}T12:00:00`).toLocaleDateString('en-GB')} - ${new Date(`${endDate}T12:00:00`).toLocaleDateString('en-GB')}`
-        : 'Custom Date Range'
+    reportType === 'monthly'
+      ? formatMonthLabel(selectedMonth)
+      : reportType === 'yearly'
+        ? selectedYear
+        : startDate && endDate
+          ? `${formatDisplayDate(startDate, 'en-GB', {
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+            })} - ${formatDisplayDate(endDate, 'en-GB', {
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+            })}`
+          : 'Custom Date Range'
 
   const escapeCSV = (value) =>
     `"${String(value ?? '').replace(/"/g, '""')}"`
@@ -209,7 +217,7 @@ link.download = `PaisaPath-Report-${reportType}-${filePeriod}.csv`
       id="reportYear"
       type="number"
       min="2000"
-      max={today.getFullYear()}
+      max={getYearKey(today)}
       value={selectedYear}
       onChange={(e) => setSelectedYear(e.target.value)}
     />
@@ -363,16 +371,11 @@ link.download = `PaisaPath-Report-${reportType}-${filePeriod}.csv`
 
               <tbody>
                 {[...report.transactions]
-                  .sort(
-                    (a, b) =>
-                      new Date(b.date) - new Date(a.date)
-                  )
+                  .sort((a, b) => compareDatesDesc(a.date, b.date))
                   .map((transaction) => (
                     <tr key={transaction._id}>
                       <td>
-                        {transaction.date
-                          ? new Date(transaction.date).toLocaleDateString()
-                          : '—'}
+                        {formatDisplayDate(transaction.date) || '—'}
                       </td>
 
                       <td>{transaction.name || '—'}</td>

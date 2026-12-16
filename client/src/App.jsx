@@ -18,6 +18,13 @@ import {
   updateSavingsGoal,
   deleteSavingsGoal,
 } from './api/api'
+import {
+  getDateKey,
+  getMonthKey,
+  formatDisplayDate,
+  formatMonthLabel,
+  compareDatesDesc,
+} from './utils/dateUtils'
 import './App.css'
 
 function App() {
@@ -31,6 +38,10 @@ function App() {
   )
 
   const handleAuthSuccess = () => {
+    setLoading(true)
+    setGoalsLoading(true)
+    setTransactionLoadError('')
+    setGoalsLoadError('')
     setCurrentUser(getCurrentUser())
   }
 
@@ -40,12 +51,18 @@ function App() {
     setCurrentUser(null)
     setTransactions([])
     setSavingsGoals([])
+    setLoading(false)
+    setGoalsLoading(false)
+    setTransactionLoadError('')
+    setGoalsLoadError('')
     setActivePage('Overview')
   }
 
   // Savings Goals State
   const [savingsGoals, setSavingsGoals] = useState([])
-  const [goalsLoading, setGoalsLoading] = useState(true)
+  const [goalsLoading, setGoalsLoading] = useState(() =>
+    Boolean(getToken() && getCurrentUser())
+  )
 
   // Savings Notification Settings
   const [savingsNotificationsEnabled, setSavingsNotificationsEnabled] =
@@ -90,13 +107,15 @@ function App() {
     amount: '',
     category: '',
     type: 'expense',
-    date: new Date().toISOString().split('T')[0],
+    date: getDateKey(new Date()),
     description: '',
   })
 
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() =>
+    Boolean(getToken() && getCurrentUser())
+  )
   const [transactionLoadError, setTransactionLoadError] = useState('')
 const [goalsLoadError, setGoalsLoadError] = useState('')
 
@@ -115,20 +134,12 @@ const [goalsLoadError, setGoalsLoadError] = useState('')
 
   const totalBalance = totalIncome - totalExpenses - totalSavings
 
-  // Monthly figures
-  const now = new Date()
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-  const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+  // Monthly figures (Asia/Colombo default via dateUtils)
+  const currentMonthKey = getMonthKey(new Date())
 
-  const monthlyTransactions = transactions.filter((item) => {
-    const transactionDate = new Date(item.date)
-
-    return (
-      !Number.isNaN(transactionDate.getTime()) &&
-      transactionDate >= monthStart &&
-      transactionDate < nextMonthStart
-    )
-  })
+  const monthlyTransactions = transactions.filter(
+    (item) => getMonthKey(item.date) === currentMonthKey
+  )
 
   const monthlyIncome = monthlyTransactions
     .filter((item) => item.type === 'income')
@@ -156,10 +167,7 @@ const [goalsLoadError, setGoalsLoadError] = useState('')
     1
   )
 
-  const currentMonthLabel = now.toLocaleDateString('en-US', {
-    month: 'long',
-    year: 'numeric',
-  })
+  const currentMonthLabel = formatMonthLabel(currentMonthKey)
 
   // Logged-in user details
   const userName = currentUser?.name || 'My Account'
@@ -203,6 +211,10 @@ useEffect(() => {
     setCurrentUser(null)
     setTransactions([])
     setSavingsGoals([])
+    setLoading(false)
+    setGoalsLoading(false)
+    setTransactionLoadError('')
+    setGoalsLoadError('')
     setActivePage('Overview')
   }
 
@@ -224,9 +236,6 @@ useEffect(() => {
   let isActive = true
 
   if (!currentUser || !getToken()) {
-    setTransactions([])
-    setLoading(false)
-    setTransactionLoadError('')
     return
   }
 
@@ -265,9 +274,6 @@ useEffect(() => {
   let isActive = true
 
   if (!currentUser || !getToken()) {
-    setSavingsGoals([])
-    setGoalsLoading(false)
-    setGoalsLoadError('')
     return
   }
 
@@ -394,7 +400,7 @@ useEffect(() => {
       targetAmount: goal.targetAmount,
       savedAmount: goal.savedAmount,
       targetDate: goal.targetDate
-        ? new Date(goal.targetDate).toISOString().split('T')[0]
+        ? getDateKey(goal.targetDate)
         : '',
       category: goal.category || 'Other',
       description: goal.description || '',
@@ -553,7 +559,7 @@ useEffect(() => {
         amount: '',
         category: '',
         type: 'expense',
-        date: new Date().toISOString().split('T')[0],
+        date: getDateKey(new Date()),
         description: '',
       })
 
@@ -575,7 +581,7 @@ useEffect(() => {
       amount: transaction.amount,
       category: transaction.category,
       type: transaction.type,
-      date: new Date(transaction.date).toISOString().split('T')[0],
+      date: getDateKey(transaction.date),
       description: transaction.description || '',
     })
 
@@ -607,12 +613,7 @@ useEffect(() => {
     Number(amount || 0).toLocaleString('en-US')
 
   // Format Date
-  const formatDate = (date) =>
-    new Date(date).toLocaleDateString('en-US', {
-      month: 'short',
-      day: '2-digit',
-      year: 'numeric',
-    })
+  const formatDate = (date) => formatDisplayDate(date) || '—'
 
   // Transaction Icon
   const getTransactionIcon = (type) => {
@@ -838,7 +839,7 @@ useEffect(() => {
             <p>No transactions found.</p>
           ) : (
             [...transactions]
-              .sort((a, b) => new Date(b.date) - new Date(a.date))
+              .sort((a, b) => compareDatesDesc(a.date, b.date))
               .slice(0, 5)
               .map(renderTransaction)
           )}
@@ -1034,7 +1035,7 @@ useEffect(() => {
             <p>No matching transactions found.</p>
           ) : (
             [...filteredTransactions]
-              .sort((a, b) => new Date(b.date) - new Date(a.date))
+              .sort((a, b) => compareDatesDesc(a.date, b.date))
               .map(renderTransaction)
           )}
         </div>

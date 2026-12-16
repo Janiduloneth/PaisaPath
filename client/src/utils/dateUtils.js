@@ -1,16 +1,23 @@
 
-const TIME_ZONE = 'Asia/Colombo';
+export const DEFAULT_TIME_ZONE = 'Asia/Colombo';
+
+const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_KEY_PATTERN = /^\d{4}-\d{2}$/;
 
 // Convert a date into a YYYY-MM-DD key safely
-export const getDateKey = (value) => {
+export const getDateKey = (value, timeZone = DEFAULT_TIME_ZONE) => {
   if (!value) return '';
+
+  if (typeof value === 'string' && DATE_KEY_PATTERN.test(value.trim())) {
+    return value.trim();
+  }
 
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) return '';
 
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: TIME_ZONE,
+    timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -24,22 +31,31 @@ export const getDateKey = (value) => {
 };
 
 // Get the month key (YYYY-MM)
-export const getMonthKey = (value) => {
-  const dateKey = getDateKey(value);
+export const getMonthKey = (value, timeZone = DEFAULT_TIME_ZONE) => {
+  if (typeof value === 'string' && MONTH_KEY_PATTERN.test(value.trim())) {
+    return value.trim();
+  }
+
+  const dateKey = getDateKey(value, timeZone);
 
   return dateKey ? dateKey.slice(0, 7) : '';
 };
 
 // Get the year key (YYYY)
-export const getYearKey = (value) => {
-  const dateKey = getDateKey(value);
+export const getYearKey = (value, timeZone = DEFAULT_TIME_ZONE) => {
+  const dateKey = getDateKey(value, timeZone);
 
   return dateKey ? dateKey.slice(0, 4) : '';
 };
 
 // Check whether a transaction falls within a date range
-export const isWithinDateRange = (value, startDate, endDate) => {
-  const dateKey = getDateKey(value);
+export const isWithinDateRange = (
+  value,
+  startDate,
+  endDate,
+  timeZone = DEFAULT_TIME_ZONE
+) => {
+  const dateKey = getDateKey(value, timeZone);
 
   if (!dateKey) return false;
 
@@ -47,4 +63,84 @@ export const isWithinDateRange = (value, startDate, endDate) => {
   if (endDate && dateKey > endDate) return false;
 
   return true;
+};
+
+// Format a date value consistently in the configured timezone
+export const formatDisplayDate = (
+  value,
+  locale = 'en-US',
+  options = { month: 'short', day: '2-digit', year: 'numeric' },
+  timeZone = DEFAULT_TIME_ZONE
+) => {
+  if (!value) return '';
+
+  let date;
+  if (typeof value === 'string' && DATE_KEY_PATTERN.test(value.trim())) {
+    date = new Date(`${value.trim()}T12:00:00Z`);
+  } else {
+    date = new Date(value);
+  }
+
+  if (Number.isNaN(date.getTime())) return '';
+
+  return new Intl.DateTimeFormat(locale, {
+    ...options,
+    timeZone,
+  }).format(date);
+};
+
+// Format a YYYY-MM month key into a human-readable label
+export const formatMonthLabel = (
+  monthKey,
+  locale = 'en-US',
+  options = { month: 'long', year: 'numeric' },
+  timeZone = DEFAULT_TIME_ZONE
+) => {
+  if (!monthKey || !MONTH_KEY_PATTERN.test(monthKey)) return '';
+
+  const [year, month] = monthKey.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, 1, 12, 0, 0));
+
+  return new Intl.DateTimeFormat(locale, {
+    ...options,
+    timeZone,
+  }).format(date);
+};
+
+// Build the last N month keys and labels in the configured timezone
+export const getRecentMonthKeys = (
+  count = 6,
+  referenceDate = new Date(),
+  locale = 'en-US',
+  timeZone = DEFAULT_TIME_ZONE
+) => {
+  const currentMonthKey = getMonthKey(referenceDate, timeZone);
+  if (!currentMonthKey) return [];
+
+  const [year, month] = currentMonthKey.split('-').map(Number);
+
+  return Array.from({ length: count }, (_, index) => {
+    const date = new Date(
+      Date.UTC(year, month - 1 - (count - 1 - index), 1, 12, 0, 0)
+    );
+    const key = getMonthKey(date, timeZone);
+
+    return {
+      key,
+      label: formatMonthLabel(
+        key,
+        locale,
+        { month: 'short', year: '2-digit' },
+        timeZone
+      ),
+    };
+  });
+};
+
+// Sort date values newest-first safely
+export const compareDatesDesc = (a, b) => {
+  const timeA = a ? new Date(a).getTime() : 0;
+  const timeB = b ? new Date(b).getTime() : 0;
+
+  return (Number.isFinite(timeB) ? timeB : 0) - (Number.isFinite(timeA) ? timeA : 0);
 };

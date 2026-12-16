@@ -1,5 +1,6 @@
 
 import { useMemo } from 'react'
+import { getMonthKey, getRecentMonthKeys } from './utils/dateUtils'
 
 const formatAmount = (amount) =>
   Number(amount || 0).toLocaleString('en-LK', {
@@ -7,34 +8,17 @@ const formatAmount = (amount) =>
     maximumFractionDigits: 2,
   })
 
-const formatMonth = (date) =>
-  date.toLocaleDateString('en-US', {
-    month: 'short',
-    year: '2-digit',
-  })
-
-const getMonthKey = (date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
-
 function SpendingInsights({ transactions = [] }) {
   const analytics = useMemo(() => {
     const now = new Date()
+    const currentMonthKey = getMonthKey(now)
 
-    const months = Array.from({ length: 6 }, (_, index) => {
-      const date = new Date(
-        now.getFullYear(),
-        now.getMonth() - (5 - index),
-        1
-      )
-
-      return {
-        key: getMonthKey(date),
-        label: formatMonth(date),
-        income: 0,
-        expenses: 0,
-        savings: 0,
-      }
-    })
+    const months = getRecentMonthKeys(6, now).map((month) => ({
+      ...month,
+      income: 0,
+      expenses: 0,
+      savings: 0,
+    }))
 
     const monthMap = new Map(
       months.map((month) => [month.key, month])
@@ -44,11 +28,11 @@ function SpendingInsights({ transactions = [] }) {
 
     transactions.forEach((transaction) => {
       const amount = Number(transaction.amount) || 0
-      const date = new Date(transaction.date)
+      const transactionMonthKey = getMonthKey(transaction.date)
 
-      if (!Number.isFinite(date.getTime()) || amount <= 0) return
+      if (!transactionMonthKey || amount <= 0) return
 
-      const month = monthMap.get(getMonthKey(date))
+      const month = monthMap.get(transactionMonthKey)
 
       if (month) {
         if (transaction.type === 'income') {
@@ -60,18 +44,17 @@ function SpendingInsights({ transactions = [] }) {
         }
       }
 
-     if (
-  getMonthKey(date) === getMonthKey(now) &&
-  transaction.type === 'expense'
-) {
-  const category = transaction.category || 'Other'
+      if (
+        transactionMonthKey === currentMonthKey &&
+        transaction.type === 'expense'
+      ) {
+        const category = transaction.category || 'Other'
 
-  categoryTotals[category] =
-    (categoryTotals[category] || 0) + amount
-}
+        categoryTotals[category] =
+          (categoryTotals[category] || 0) + amount
+      }
     })
 
-    const currentMonthKey = getMonthKey(now)
     const currentMonth = monthMap.get(currentMonthKey)
 
     const categories = Object.entries(categoryTotals)
