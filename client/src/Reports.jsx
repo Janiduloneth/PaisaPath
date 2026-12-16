@@ -107,10 +107,29 @@ const [endDate, setEndDate] = useState('')
             })}`
           : 'Custom Date Range'
 
-  const escapeCSV = (value) =>
-    `"${String(value ?? '').replace(/"/g, '""')}"`
+  const isValidPeriod =
+    reportType === 'monthly'
+      ? Boolean(selectedMonth)
+      : reportType === 'yearly'
+        ? Boolean(selectedYear && /^\d{4}$/.test(String(selectedYear).trim()))
+        : Boolean(startDate && endDate && startDate <= endDate)
+
+  const escapeCSV = (value) => {
+    const raw =
+      typeof value === 'string' && /^[=+\-@\t\r]/.test(value)
+        ? `'${value}`
+        : String(value ?? '')
+
+    return `"${raw.replace(/"/g, '""')}"`
+  }
 
   const downloadCSV = () => {
+    if (!isValidPeriod) return
+
+    const sortedTransactions = [...report.transactions].sort((a, b) =>
+      compareDatesDesc(a.date, b.date)
+    )
+
     const rows = [
       ['PaisaPath Financial Report'],
       ['Report Period', reportTitle],
@@ -128,7 +147,7 @@ const [endDate, setEndDate] = useState('')
       [],
       ['Transaction Details'],
       ['Date', 'Name', 'Type', 'Category', 'Amount', 'Description'],
-      ...report.transactions.map((item) => [
+      ...sortedTransactions.map((item) => [
         getDateKey(item.date),
         item.name || '',
         item.type || '',
@@ -250,7 +269,11 @@ link.download = `PaisaPath-Report-${reportType}-${filePeriod}.csv`
 )}
 
         <div className="report-actions">
-          <button type="button" onClick={downloadCSV}>
+          <button
+            type="button"
+            onClick={downloadCSV}
+            disabled={!isValidPeriod}
+          >
             ↓ Download CSV
           </button>
 

@@ -45,9 +45,7 @@ function App() {
     setCurrentUser(getCurrentUser())
   }
 
-  // Logout User
-  const handleLogout = () => {
-    logout()
+  const resetSessionState = () => {
     setCurrentUser(null)
     setTransactions([])
     setSavingsGoals([])
@@ -55,7 +53,42 @@ function App() {
     setGoalsLoading(false)
     setTransactionLoadError('')
     setGoalsLoadError('')
+    setShowProfileMenu(false)
+    setShowForm(false)
+    setEditingId(null)
+    setFormError('')
+    setFormData({
+      name: '',
+      amount: '',
+      category: '',
+      type: 'expense',
+      date: getDateKey(new Date()),
+      description: '',
+    })
+    setSearchTerm('')
+    setFilterType('all')
+    setShowGoalForm(false)
+    setEditingGoalId(null)
+    setGoalError('')
+    setGoalFormData({
+      name: '',
+      targetAmount: '',
+      savedAmount: '0',
+      targetDate: '',
+      category: 'Other',
+      description: '',
+    })
+    setAddingMoneyGoalId(null)
+    setAddMoneyAmount('')
+    setAddMoneyError('')
+    setSavingsMilestoneMessage('')
     setActivePage('Overview')
+  }
+
+  // Logout User
+  const handleLogout = () => {
+    logout()
+    resetSessionState()
   }
 
   // Savings Goals State
@@ -208,14 +241,7 @@ const [goalsLoadError, setGoalsLoadError] = useState('')
   // Handle Expired Authentication Session
 useEffect(() => {
   const handleUnauthorized = () => {
-    setCurrentUser(null)
-    setTransactions([])
-    setSavingsGoals([])
-    setLoading(false)
-    setGoalsLoading(false)
-    setTransactionLoadError('')
-    setGoalsLoadError('')
-    setActivePage('Overview')
+    resetSessionState()
   }
 
   window.addEventListener(
@@ -452,7 +478,10 @@ useEffect(() => {
     const amount = Number(addMoneyAmount)
     const currentSaved = Number(goal.savedAmount || 0)
     const targetAmount = Number(goal.targetAmount)
-    const remainingAmount = targetAmount - currentSaved
+    const remainingAmount = Math.max(
+      0,
+      Math.round((targetAmount - currentSaved) * 100) / 100
+    )
 
     if (!Number.isFinite(amount) || amount <= 0) {
       setAddMoneyError('Please enter an amount greater than zero.')
@@ -469,7 +498,8 @@ useEffect(() => {
     try {
       setAddingMoney(true)
 
-      const newSavedAmount = currentSaved + amount
+      const newSavedAmount =
+        Math.round((currentSaved + amount) * 100) / 100
 
       const oldProgress =
         (currentSaved / targetAmount) * 100
@@ -879,10 +909,21 @@ useEffect(() => {
           <button
             className="add-transaction-button"
             onClick={() => {
-              setShowForm(!showForm)
-              setFormError('')
               if (showForm) {
+                setShowForm(false)
                 setEditingId(null)
+                setFormError('')
+                setFormData({
+                  name: '',
+                  amount: '',
+                  category: '',
+                  type: 'expense',
+                  date: getDateKey(new Date()),
+                  description: '',
+                })
+              } else {
+                setShowForm(true)
+                setFormError('')
               }
             }}
           >
@@ -1128,6 +1169,7 @@ useEffect(() => {
                   name="targetAmount"
                   placeholder="Enter target amount"
                   min="1"
+                  step="0.01"
                   value={goalFormData.targetAmount}
                   onChange={handleGoalFormChange}
                   required
@@ -1140,6 +1182,7 @@ useEffect(() => {
                   type="number"
                   name="savedAmount"
                   min="0"
+                  step="0.01"
                   value={goalFormData.savedAmount}
                   onChange={handleGoalFormChange}
                 />

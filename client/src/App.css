@@ -418,6 +418,7 @@ button {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 26px;
 }
@@ -1859,6 +1860,12 @@ button {
   transform: translateY(-1px);
 }
 
+.report-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
 .report-period-heading {
   display: flex;
   justify-content: space-between;
@@ -2126,9 +2133,15 @@ button {
 /* Print / Save PDF */
 
 @media print {
-  body {
+  body,
+  .app {
     background: white !important;
     color: black !important;
+    display: block !important;
+  }
+
+  .main-content {
+    padding: 0 !important;
   }
 
   .sidebar,
@@ -2148,6 +2161,15 @@ button {
     border: 1px solid #ddd !important;
     box-shadow: none !important;
     break-inside: avoid;
+  }
+
+  .report-transactions-panel {
+    break-inside: auto;
+  }
+
+  .report-type-badge {
+    background: #f3f4f6 !important;
+    border: 1px solid #d1d5db !important;
   }
 
   .reports-page h2,
