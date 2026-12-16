@@ -18,6 +18,13 @@ export const errorHandler = (err, req, res, next) => {
     return next(err);
   }
 
+  if (err?.code === 'CORS_NOT_ALLOWED' || err?.status === 403) {
+    return res.status(403).json({
+      success: false,
+      message: 'Origin not allowed by CORS policy.',
+    });
+  }
+
   if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400 && 'body' in err)) {
     return res.status(400).json({
       success: false,
