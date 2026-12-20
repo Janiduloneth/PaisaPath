@@ -27,22 +27,32 @@
   3. **Recurring Transactions** (`82cd147`, pushed to `origin/main`)
      - Daily, weekly, monthly (month-end clamping + anchor preservation), and yearly (leap-day aware) schedules for recurring income and expenses in `Asia/Colombo`.
      - Start date, optional end date, automatic idempotent transaction generation (partial unique index on `Transaction(user, recurringRule, occurrenceKey)`), pause/resume/cancel/edit/delete lifecycle, automatic budget alert sync, frontend `Recurring` page, 5 automated backend tests.
-  4. **Bills & Subscription Management** *(completed, committing now)*
+  4. **Bills & Subscription Management** (`76cf4d3`, pushed to `origin/main`)
      - Bills & subscriptions tracking (`one_time`, `weekly`, `monthly`, `quarterly`, `yearly`), due dates & upcoming reminders (`Asia/Colombo`), paid/unpaid/overdue status computation, one-click Mark Paid (records expense transaction, syncs budget alerts, advances recurring due dates), optional Recurring Transaction linkage, monthly/yearly subscription cost summaries, frontend `Bills & Subs` page, 5 automated backend tests.
+
+### Phase 3 — Savings Intelligence (Completed)
+- **Completed:**
+  1. **Goal Milestones** *(completed, committing now)*
+     - Persisted 25%, 50%, 75%, and 100% positive milestone notifications in MongoDB (`Notification` model extended with `type: 'goal_milestone'`, partial unique index per user/goal/milestone), encouraging non-shaming copy, dismissible from both Notification Center and Savings Goals page.
+  2. **Automated Savings Plans** *(completed, committing now)*
+     - Flexible user-defined savings schedules (`SavingsPlan` model + `/api/savings-plans`) linked to user-owned `SavingsGoal` records with pause/resume/edit/delete and explicit user-confirmed contribution recording (explicitly never moves bank funds automatically).
+  3. **Smart Savings Recommendations & Savings Forecasting** *(completed, committing now)*
+     - Server-side `/api/savings-intelligence` analyzing recent `Asia/Colombo` income, expenses, subscriptions, savings goals, and plans to produce realistic explained savings recommendations and baseline/optimistic/conservative completion forecasts with transparent assumptions and uncertainty disclosures.
+     - Integrated `SavingsIntelligence.jsx` UI inside Savings Goals + 4 automated backend tests.
 
 ---
 
 ## Current Phase & Active Task
 
-- **Current Phase:** Phase 3 — Savings Intelligence
-- **Active Task:** Smart Savings Recommendations, Goal Milestones, Automated Savings Plans, and Savings Forecasting
-- **Next Phase After Current:** Phase 4 — Financial Intelligence
+- **Current Phase:** Phase 4 — Financial Intelligence
+- **Active Task:** Advanced Spending Analysis, Financial Health Score, Cash Flow Forecasting, Net Worth Tracking, and Debt Management
+- **Next Phase After Current:** Phase 5 — PaisaPath AI
 
 ---
 
-## Latest Verification Baseline (Phase 2 Complete — Bills & Subscriptions)
+## Latest Verification Baseline (Phase 3 Complete — Savings Intelligence)
 
-- Backend Automated Tests (`npm --prefix server test`): **48 / 48 PASSED** (13 suites)
+- Backend Automated Tests (`npm --prefix server test`): **52 / 52 PASSED** (15 suites)
 - Backend JS Syntax Checks (`node --check`): **PASSED**
 - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
 - Frontend Production Build (`npm --prefix client run build`): **PASSED**

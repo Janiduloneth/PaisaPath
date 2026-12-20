@@ -1,5 +1,6 @@
 import Notification from '../models/Notification.js';
 import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
+import { syncGoalMilestonesForUser } from '../services/goalMilestoneService.js';
 import { isPlainObject, isValidObjectId } from '../utils/validation.js';
 
 const NOTIFICATION_FILTERS = Object.freeze(['all', 'unread']);
@@ -42,6 +43,7 @@ export const getNotifications = async (req, res) => {
     }
 
     await syncBudgetAlertsForUser(req.user._id);
+    await syncGoalMilestonesForUser(req.user._id);
 
     const result = await fetchActiveNotificationsResponse(req.user._id, filter);
 
@@ -63,6 +65,7 @@ export const getNotifications = async (req, res) => {
 export const refreshNotifications = async (req, res) => {
   try {
     const syncSummary = await syncBudgetAlertsForUser(req.user._id);
+    await syncGoalMilestonesForUser(req.user._id);
     const result = await fetchActiveNotificationsResponse(req.user._id, 'all');
 
     return res.status(200).json({

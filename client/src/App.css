@@ -3114,5 +3114,67 @@ button {
   accent-color: var(--green);
 }
 
+/* =========================================
+   PAISAPATH - PHASE 3 SAVINGS INTELLIGENCE
+========================================= */
+
+.savings-intelligence-wrapper {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.notification-threshold-badge.severity-positive {
+  background: rgba(142, 219, 165, 0.18);
+  color: #a5e6b5;
+}
+
+.milestone-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.milestone-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #101713;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.milestone-pill.reached {
+  background: rgba(142, 219, 165, 0.16);
+  border-color: #3a6349;
+  color: var(--green);
+}
+
+.forecast-assumptions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: #101713;
+  border: 1px solid #222e27;
+  border-radius: 10px;
+}
+
+.forecast-assumptions p {
+  color: #b7c6bb;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.forecast-assumptions small {
+  color: #7f8d84;
+  font-size: 10px;
+  line-height: 1.45;
+  margin-top: 4px;
+}
+
+
 
 

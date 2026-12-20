@@ -3,6 +3,7 @@ import Auth from './Auth'
 import Budgets from './Budgets'
 import RecurringTransactions from './RecurringTransactions'
 import BillsSubscriptions from './BillsSubscriptions'
+import SavingsIntelligence from './SavingsIntelligence'
 import NotificationCenter from './NotificationCenter'
 import SpendingInsights from './SpendingInsights'
 import Reports from './Reports'
@@ -30,6 +31,8 @@ import {
   dismissAllNotifications,
   getRecurringTransactions,
   getBills,
+  getSavingsPlans,
+  getSavingsIntelligence,
 } from './api/api'
 import {
   getDateKey,
@@ -57,6 +60,7 @@ function App() {
     setNotificationsLoading(true)
     setRecurringLoading(true)
     setBillsLoading(true)
+    setSavingsIntelLoading(true)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
@@ -77,12 +81,15 @@ function App() {
     setRecurringSummary(null)
     setBills([])
     setBillsSummary(null)
+    setSavingsPlans([])
+    setSavingsIntelligence(null)
     setLoading(false)
     setGoalsLoading(false)
     setBudgetsLoading(false)
     setNotificationsLoading(false)
     setRecurringLoading(false)
     setBillsLoading(false)
+    setSavingsIntelLoading(false)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
@@ -218,6 +225,13 @@ function App() {
     Boolean(getToken() && getCurrentUser())
   )
   const [billsLoadError, setBillsLoadError] = useState('')
+
+  // Phase 3: Savings Plans & Intelligence State
+  const [savingsPlans, setSavingsPlans] = useState([])
+  const [savingsIntelligence, setSavingsIntelligence] = useState(null)
+  const [savingsIntelLoading, setSavingsIntelLoading] = useState(() =>
+    Boolean(getToken() && getCurrentUser())
+  )
 
   // All-time totals
   const totalIncome = transactions
@@ -475,6 +489,27 @@ useEffect(() => {
     await refreshRecurringAndLinkedData()
   }
 
+  const refreshSavingsIntelligence = async () => {
+    if (!getToken()) return
+
+    try {
+      const [goalsData, plansData, intelData, txData] = await Promise.all([
+        getSavingsGoals(),
+        getSavingsPlans(),
+        getSavingsIntelligence(),
+        getTransactions(),
+      ])
+      setSavingsGoals(goalsData)
+      setSavingsPlans(plansData.plans)
+      setSavingsIntelligence(intelData)
+      setTransactions(txData)
+    } catch (error) {
+      console.error('Refresh Savings Intelligence Error:', error)
+    }
+
+    await refreshBudgetAlerts()
+  }
+
   const handleMarkNotificationRead = async (id, isRead = true) => {
     try {
       const updated = await markNotificationRead(id, isRead)
@@ -686,6 +721,43 @@ useEffect(() => {
     }
   }, [currentUser])
 
+  // Load Savings Plans & Intelligence
+  useEffect(() => {
+    let isActive = true
+
+    if (!currentUser || !getToken()) {
+      return
+    }
+
+    const loadSavingsIntelligence = async () => {
+      setSavingsIntelLoading(true)
+
+      try {
+        const [plansRes, intelRes] = await Promise.all([
+          getSavingsPlans(),
+          getSavingsIntelligence(),
+        ])
+
+        if (isActive) {
+          setSavingsPlans(plansRes.plans)
+          setSavingsIntelligence(intelRes)
+        }
+      } catch (error) {
+        console.error('Load Savings Intelligence Error:', error)
+      } finally {
+        if (isActive) {
+          setSavingsIntelLoading(false)
+        }
+      }
+    }
+
+    loadSavingsIntelligence()
+
+    return () => {
+      isActive = false
+    }
+  }, [currentUser])
+
   // Transaction Form Change
   const handleFormChange = (e) => {
     const { name, value } = e.target
@@ -751,6 +823,7 @@ useEffect(() => {
 
       const updatedGoals = await getSavingsGoals()
       setSavingsGoals(updatedGoals)
+      await refreshSavingsIntelligence()
 
       setGoalFormData({
         name: '',
@@ -802,6 +875,7 @@ useEffect(() => {
 
       const updatedGoals = await getSavingsGoals()
       setSavingsGoals(updatedGoals)
+      await refreshSavingsIntelligence()
     } catch (error) {
       console.error('Delete Savings Goal Error:', error)
       alert(error.message || 'Failed to delete savings goal.')
@@ -886,6 +960,7 @@ useEffect(() => {
 
       const updatedGoals = await getSavingsGoals()
       setSavingsGoals(updatedGoals)
+      await refreshSavingsIntelligence()
 
       setAddingMoneyGoalId(null)
       setAddMoneyAmount('')
@@ -1707,6 +1782,18 @@ useEffect(() => {
           })
         )}
       </div>
+
+      <SavingsIntelligence
+        goals={savingsGoals}
+        plans={savingsPlans}
+        intelligence={savingsIntelligence}
+        milestoneNotifications={notifications.filter(
+          (n) => n.type === 'goal_milestone'
+        )}
+        loading={savingsIntelLoading}
+        onRefreshAll={refreshSavingsIntelligence}
+        onDismissNotification={handleDismissNotification}
+      />
     </section>
   )
 
@@ -1833,6 +1920,7 @@ useEffect(() => {
               onDismiss={handleDismissNotification}
               onDismissAll={handleDismissAllNotifications}
               onNavigateToBudgets={() => setActivePage('Budgets')}
+              onNavigateToGoals={() => setActivePage('Savings Goals')}
             />
 
             <button

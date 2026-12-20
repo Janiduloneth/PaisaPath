@@ -453,3 +453,74 @@ export const deleteBill = async (id) => {
     method: 'DELETE',
   });
 };
+
+// ======================================
+// PHASE 3: SAVINGS PLANS & INTELLIGENCE API
+// ======================================
+
+export const getSavingsPlans = async () => {
+  const data = await apiRequest('/api/savings-plans');
+
+  return {
+    plans: Array.isArray(data.data) ? data.data : [],
+    summary: data.summary || null,
+  };
+};
+
+export const addSavingsPlan = async (plan) => {
+  const data = await apiRequest('/api/savings-plans', {
+    method: 'POST',
+    body: JSON.stringify(plan),
+  });
+
+  return data.data;
+};
+
+export const updateSavingsPlan = async (id, plan) => {
+  const data = await apiRequest(`/api/savings-plans/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(plan),
+  });
+
+  return data.data;
+};
+
+export const pauseSavingsPlan = async (id) => {
+  const data = await apiRequest(`/api/savings-plans/${id}/pause`, {
+    method: 'PATCH',
+  });
+
+  return data.data;
+};
+
+export const resumeSavingsPlan = async (id) => {
+  const data = await apiRequest(`/api/savings-plans/${id}/resume`, {
+    method: 'PATCH',
+  });
+
+  return data.data;
+};
+
+export const recordSavingsPlanContribution = async (
+  id,
+  { amount, recordTransaction = true } = {}
+) => {
+  return await apiRequest(`/api/savings-plans/${id}/record-contribution`, {
+    method: 'POST',
+    body: JSON.stringify({
+      ...(amount !== undefined ? { amount } : {}),
+      recordTransaction,
+    }),
+  });
+};
+
+export const deleteSavingsPlan = async (id) => {
+  return await apiRequest(`/api/savings-plans/${id}`, {
+    method: 'DELETE',
+  });
+};
+
+export const getSavingsIntelligence = async () => {
+  const data = await apiRequest('/api/savings-intelligence');
+  return data.data || null;
+};

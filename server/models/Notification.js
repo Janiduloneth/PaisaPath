@@ -8,6 +8,13 @@ export const BUDGET_ALERT_THRESHOLDS = Object.freeze([
   'exceeded',
 ]);
 
+export const GOAL_MILESTONE_THRESHOLDS = Object.freeze([
+  '25',
+  '50',
+  '75',
+  '100',
+]);
+
 const notificationSchema = new mongoose.Schema(
   {
     user: {
@@ -19,7 +26,7 @@ const notificationSchema = new mongoose.Schema(
 
     type: {
       type: String,
-      enum: ['budget_alert'],
+      enum: ['budget_alert', 'goal_milestone', 'bill_reminder'],
       default: 'budget_alert',
       required: true,
     },
@@ -27,20 +34,27 @@ const notificationSchema = new mongoose.Schema(
     budget: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Budget',
-      required: true,
+      default: null,
+      index: true,
+    },
+
+    goal: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'SavingsGoal',
+      default: null,
       index: true,
     },
 
     budgetPeriod: {
       type: String,
-      enum: ['monthly', 'weekly'],
-      required: true,
+      enum: ['monthly', 'weekly', null],
+      default: null,
     },
 
     budgetScope: {
       type: String,
-      enum: ['overall', 'category'],
-      required: true,
+      enum: ['overall', 'category', null],
+      default: null,
     },
 
     budgetCategory: {
@@ -49,7 +63,7 @@ const notificationSchema = new mongoose.Schema(
       default: '',
     },
 
-    // Period identifier in Asia/Colombo: YYYY-MM (monthly) or YYYY-MM-DD_YYYY-MM-DD (weekly)
+    // Period identifier in Asia/Colombo or 'goal' for goal milestones
     periodKey: {
       type: String,
       required: true,
@@ -64,13 +78,13 @@ const notificationSchema = new mongoose.Schema(
 
     thresholdKey: {
       type: String,
-      enum: BUDGET_ALERT_THRESHOLDS,
+      enum: ['25', '50', '75', '90', '100', 'exceeded'],
       required: true,
     },
 
     thresholdPercent: {
       type: Number,
-      enum: [50, 75, 90, 100],
+      enum: [25, 50, 75, 90, 100],
       required: true,
     },
 
@@ -81,7 +95,7 @@ const notificationSchema = new mongoose.Schema(
 
     severity: {
       type: String,
-      enum: ['info', 'reminder', 'attention', 'over'],
+      enum: ['info', 'reminder', 'attention', 'over', 'positive'],
       required: true,
     },
 
@@ -145,10 +159,22 @@ const notificationSchema = new mongoose.Schema(
   }
 );
 
-// Prevent duplicate alerts for the same user, budget, period, and threshold
+// Prevent duplicate budget alerts for the same user, budget, period, and threshold
 notificationSchema.index(
   { user: 1, budget: 1, periodKey: 1, thresholdKey: 1 },
-  { unique: true }
+  {
+    unique: true,
+    partialFilterExpression: { budget: { $exists: true, $ne: null } },
+  }
+);
+
+// Prevent duplicate goal milestone notifications for the same user, goal, and milestone
+notificationSchema.index(
+  { user: 1, goal: 1, thresholdKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { goal: { $exists: true, $ne: null } },
+  }
 );
 
 notificationSchema.index({ user: 1, isDismissed: 1, createdAt: -1 });

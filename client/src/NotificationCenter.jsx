@@ -15,6 +15,7 @@ const getThresholdBadgeLabel = (notification) => {
 }
 
 const getSeverityIcon = (severity) => {
+  if (severity === 'positive') return '★'
   if (severity === 'over') return '◈'
   if (severity === 'attention') return '✦'
   if (severity === 'reminder') return '◔'
@@ -32,6 +33,7 @@ function NotificationCenter({
   onDismiss,
   onDismissAll,
   onNavigateToBudgets,
+  onNavigateToGoals,
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const [filter, setFilter] = useState('all')
@@ -145,10 +147,10 @@ function NotificationCenter({
         >
           <div className="notification-panel-header">
             <div>
-              <h3>Budget Alerts</h3>
+              <h3>Notifications</h3>
               <p>
                 {unreadCount > 0
-                  ? `${unreadCount} unread check-in${unreadCount === 1 ? '' : 's'}`
+                  ? `${unreadCount} unread update${unreadCount === 1 ? '' : 's'}`
                   : 'You are all caught up'}
               </p>
             </div>
@@ -277,12 +279,16 @@ function NotificationCenter({
                         </span>
                         <span
                           className={`budget-period-badge ${
-                            notification.budgetPeriod || 'monthly'
+                            notification.type === 'goal_milestone'
+                              ? 'monthly'
+                              : notification.budgetPeriod || 'monthly'
                           }`}
                         >
-                          {notification.budgetPeriod === 'weekly'
-                            ? 'Weekly'
-                            : 'Monthly'}
+                          {notification.type === 'goal_milestone'
+                            ? 'Goal Milestone'
+                            : notification.budgetPeriod === 'weekly'
+                              ? 'Weekly'
+                              : 'Monthly'}
                         </span>
                       </div>
 
@@ -314,18 +320,33 @@ function NotificationCenter({
                         {notification.isRead ? 'Mark unread' : 'Mark read'}
                       </button>
 
-                      {onNavigateToBudgets && (
-                        <button
-                          type="button"
-                          className="notification-action-btn"
-                          onClick={() => {
-                            onNavigateToBudgets()
-                            setIsOpen(false)
-                          }}
-                        >
-                          View Budgets
-                        </button>
-                      )}
+                      {notification.type === 'goal_milestone' &&
+                        onNavigateToGoals && (
+                          <button
+                            type="button"
+                            className="notification-action-btn"
+                            onClick={() => {
+                              onNavigateToGoals()
+                              setIsOpen(false)
+                            }}
+                          >
+                            View Goals
+                          </button>
+                        )}
+
+                      {notification.type !== 'goal_milestone' &&
+                        onNavigateToBudgets && (
+                          <button
+                            type="button"
+                            className="notification-action-btn"
+                            onClick={() => {
+                              onNavigateToBudgets()
+                              setIsOpen(false)
+                            }}
+                          >
+                            View Budgets
+                          </button>
+                        )}
 
                       <button
                         type="button"

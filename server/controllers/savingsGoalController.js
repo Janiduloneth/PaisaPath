@@ -1,5 +1,6 @@
 
 import SavingsGoal from '../models/SavingsGoal.js';
+import { syncGoalMilestonesForUser } from '../services/goalMilestoneService.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -112,6 +113,12 @@ export const createSavingsGoal = async (req, res) => {
       category: parsedCategory.value,
       description: parsedDescription.value,
     });
+
+    try {
+      await syncGoalMilestonesForUser(req.user._id);
+    } catch (syncError) {
+      console.error('GOAL MILESTONE SYNC ERROR:', syncError.message);
+    }
 
     return res.status(201).json({
       success: true,
@@ -355,6 +362,12 @@ export const updateSavingsGoal = async (req, res) => {
       });
     }
 
+    try {
+      await syncGoalMilestonesForUser(req.user._id);
+    } catch (syncError) {
+      console.error('GOAL MILESTONE SYNC ERROR:', syncError.message);
+    }
+
     return res.status(200).json({
       success: true,
       message: 'Savings goal updated successfully',
@@ -397,6 +410,12 @@ export const deleteSavingsGoal = async (req, res) => {
         success: false,
         message: 'Savings goal not found.',
       });
+    }
+
+    try {
+      await syncGoalMilestonesForUser(req.user._id);
+    } catch (syncError) {
+      console.error('GOAL MILESTONE SYNC ERROR:', syncError.message);
     }
 
     return res.status(200).json({
