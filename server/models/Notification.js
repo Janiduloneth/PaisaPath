@@ -1,0 +1,158 @@
+import mongoose from 'mongoose';
+
+export const BUDGET_ALERT_THRESHOLDS = Object.freeze([
+  '50',
+  '75',
+  '90',
+  '100',
+  'exceeded',
+]);
+
+const notificationSchema = new mongoose.Schema(
+  {
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
+
+    type: {
+      type: String,
+      enum: ['budget_alert'],
+      default: 'budget_alert',
+      required: true,
+    },
+
+    budget: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Budget',
+      required: true,
+      index: true,
+    },
+
+    budgetPeriod: {
+      type: String,
+      enum: ['monthly', 'weekly'],
+      required: true,
+    },
+
+    budgetScope: {
+      type: String,
+      enum: ['overall', 'category'],
+      required: true,
+    },
+
+    budgetCategory: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+
+    // Period identifier in Asia/Colombo: YYYY-MM (monthly) or YYYY-MM-DD_YYYY-MM-DD (weekly)
+    periodKey: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    periodLabel: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+
+    thresholdKey: {
+      type: String,
+      enum: BUDGET_ALERT_THRESHOLDS,
+      required: true,
+    },
+
+    thresholdPercent: {
+      type: Number,
+      enum: [50, 75, 90, 100],
+      required: true,
+    },
+
+    isOverBudget: {
+      type: Boolean,
+      default: false,
+    },
+
+    severity: {
+      type: String,
+      enum: ['info', 'reminder', 'attention', 'over'],
+      required: true,
+    },
+
+    title: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    message: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    budgetAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    spentAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    remainingAmount: {
+      type: Number,
+      required: true,
+    },
+
+    percentageUsed: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    isRead: {
+      type: Boolean,
+      default: false,
+    },
+
+    readAt: {
+      type: Date,
+      default: null,
+    },
+
+    isDismissed: {
+      type: Boolean,
+      default: false,
+    },
+
+    dismissedAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+// Prevent duplicate alerts for the same user, budget, period, and threshold
+notificationSchema.index(
+  { user: 1, budget: 1, periodKey: 1, thresholdKey: 1 },
+  { unique: true }
+);
+
+notificationSchema.index({ user: 1, isDismissed: 1, createdAt: -1 });
+
+const Notification = mongoose.model('Notification', notificationSchema);
+
+export default Notification;

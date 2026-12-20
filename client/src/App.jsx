@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import Auth from './Auth'
 import Budgets from './Budgets'
+import NotificationCenter from './NotificationCenter'
 import SpendingInsights from './SpendingInsights'
 import Reports from './Reports'
 import {
@@ -19,6 +20,12 @@ import {
   updateSavingsGoal,
   deleteSavingsGoal,
   getBudgets,
+  getNotifications,
+  refreshNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
+  dismissNotification,
+  dismissAllNotifications,
 } from './api/api'
 import {
   getDateKey,
@@ -43,9 +50,11 @@ function App() {
     setLoading(true)
     setGoalsLoading(true)
     setBudgetsLoading(true)
+    setNotificationsLoading(true)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
+    setNotificationsLoadError('')
     setCurrentUser(getCurrentUser())
   }
 
@@ -54,12 +63,16 @@ function App() {
     setTransactions([])
     setSavingsGoals([])
     setBudgets([])
+    setNotifications([])
+    setUnreadNotificationCount(0)
     setLoading(false)
     setGoalsLoading(false)
     setBudgetsLoading(false)
+    setNotificationsLoading(false)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
+    setNotificationsLoadError('')
     setShowProfileMenu(false)
     setShowForm(false)
     setEditingId(null)
@@ -165,6 +178,14 @@ function App() {
     Boolean(getToken() && getCurrentUser())
   )
   const [budgetsLoadError, setBudgetsLoadError] = useState('')
+
+  // Budget Alerts / Notifications State
+  const [notifications, setNotifications] = useState([])
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0)
+  const [notificationsLoading, setNotificationsLoading] = useState(() =>
+    Boolean(getToken() && getCurrentUser())
+  )
+  const [notificationsLoadError, setNotificationsLoadError] = useState('')
 
   // All-time totals
   const totalIncome = transactions
@@ -348,6 +369,21 @@ useEffect(() => {
   }
 }, [currentUser])
 
+  const refreshBudgetAlerts = async () => {
+    if (!getToken()) return
+
+    setNotificationsLoadError('')
+    try {
+      const result = await refreshNotifications()
+      setNotifications(result.notifications)
+      setUnreadNotificationCount(result.unreadCount)
+    } catch (error) {
+      setNotificationsLoadError(
+        error.message || 'Failed to load notifications.'
+      )
+    }
+  }
+
   const refreshBudgets = async () => {
     if (!getToken()) return
 
@@ -357,6 +393,64 @@ useEffect(() => {
       setBudgets(data)
     } catch (error) {
       setBudgetsLoadError(error.message || 'Failed to load budgets.')
+    }
+
+    await refreshBudgetAlerts()
+  }
+
+  const handleMarkNotificationRead = async (id, isRead = true) => {
+    try {
+      const updated = await markNotificationRead(id, isRead)
+      setNotifications((prev) => {
+        const next = prev.map((item) =>
+          item._id === id ? { ...item, ...updated, isRead } : item
+        )
+        setUnreadNotificationCount(next.filter((item) => !item.isRead).length)
+        return next
+      })
+    } catch (error) {
+      setNotificationsLoadError(
+        error.message || 'Failed to update notification.'
+      )
+    }
+  }
+
+  const handleMarkAllNotificationsRead = async () => {
+    try {
+      await markAllNotificationsRead()
+      setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })))
+      setUnreadNotificationCount(0)
+    } catch (error) {
+      setNotificationsLoadError(
+        error.message || 'Failed to mark notifications as read.'
+      )
+    }
+  }
+
+  const handleDismissNotification = async (id) => {
+    try {
+      await dismissNotification(id)
+      setNotifications((prev) => {
+        const next = prev.filter((item) => item._id !== id)
+        setUnreadNotificationCount(next.filter((item) => !item.isRead).length)
+        return next
+      })
+    } catch (error) {
+      setNotificationsLoadError(
+        error.message || 'Failed to dismiss notification.'
+      )
+    }
+  }
+
+  const handleDismissAllNotifications = async () => {
+    try {
+      await dismissAllNotifications()
+      setNotifications([])
+      setUnreadNotificationCount(0)
+    } catch (error) {
+      setNotificationsLoadError(
+        error.message || 'Failed to dismiss notifications.'
+      )
     }
   }
 
@@ -392,6 +486,45 @@ useEffect(() => {
     }
 
     loadBudgets()
+
+    return () => {
+      isActive = false
+    }
+  }, [currentUser])
+
+  // Load Notifications (Budget Alerts)
+  useEffect(() => {
+    let isActive = true
+
+    if (!currentUser || !getToken()) {
+      return
+    }
+
+    const loadNotifications = async () => {
+      setNotificationsLoading(true)
+      setNotificationsLoadError('')
+
+      try {
+        const result = await getNotifications()
+
+        if (isActive) {
+          setNotifications(result.notifications)
+          setUnreadNotificationCount(result.unreadCount)
+        }
+      } catch (error) {
+        if (isActive) {
+          setNotificationsLoadError(
+            error.message || 'Failed to load notifications.'
+          )
+        }
+      } finally {
+        if (isActive) {
+          setNotificationsLoading(false)
+        }
+      }
+    }
+
+    loadNotifications()
 
     return () => {
       isActive = false
@@ -1534,12 +1667,18 @@ useEffect(() => {
               API {apiStatus}
             </div>
 
-            <button
-              className="icon-button"
-              aria-label="Notifications"
-            >
-              ♧
-            </button>
+            <NotificationCenter
+              notifications={notifications}
+              unreadCount={unreadNotificationCount}
+              loading={notificationsLoading}
+              loadError={notificationsLoadError}
+              onRefresh={refreshBudgetAlerts}
+              onMarkRead={handleMarkNotificationRead}
+              onMarkAllRead={handleMarkAllNotificationsRead}
+              onDismiss={handleDismissNotification}
+              onDismissAll={handleDismissAllNotifications}
+              onNavigateToBudgets={() => setActivePage('Budgets')}
+            />
 
             <button
               className="logout-button"
@@ -1558,9 +1697,12 @@ useEffect(() => {
   <Budgets
     budgets={budgets}
     transactions={transactions}
+    notifications={notifications}
     loading={budgetsLoading}
     loadError={budgetsLoadError}
     onRefreshBudgets={refreshBudgets}
+    onMarkNotificationRead={handleMarkNotificationRead}
+    onDismissNotification={handleDismissNotification}
   />
 )}
 

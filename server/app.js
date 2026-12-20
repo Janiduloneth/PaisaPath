@@ -4,6 +4,7 @@ import cors from 'cors';
 import transactionRoutes from './routes/transactionRoutes.js';
 import savingsGoalRoutes from './routes/savingsGoalRoutes.js';
 import budgetRoutes from './routes/budgetRoutes.js';
+import notificationRoutes from './routes/notificationRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 
@@ -77,6 +78,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/transactions', transactionRoutes);
 app.use('/api/savings-goals', savingsGoalRoutes);
 app.use('/api/budgets', budgetRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // Health / Test Route
 app.get('/', (req, res) => {

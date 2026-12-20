@@ -270,3 +270,64 @@ export const deleteBudget = async (id) => {
     method: 'DELETE',
   });
 };
+
+// ======================================
+// NOTIFICATIONS (BUDGET ALERTS) API
+// ======================================
+
+// Get Active Notifications (optional filter: 'all' | 'unread')
+export const getNotifications = async (filter = 'all') => {
+  const query =
+    filter && filter !== 'all'
+      ? `?filter=${encodeURIComponent(filter)}`
+      : '';
+  const data = await apiRequest(`/api/notifications${query}`);
+
+  return {
+    notifications: Array.isArray(data.data) ? data.data : [],
+    unreadCount: Number(data.unreadCount) || 0,
+  };
+};
+
+// Refresh Budget Alerts
+export const refreshNotifications = async () => {
+  const data = await apiRequest('/api/notifications/refresh', {
+    method: 'POST',
+  });
+
+  return {
+    notifications: Array.isArray(data.data) ? data.data : [],
+    unreadCount: Number(data.unreadCount) || 0,
+  };
+};
+
+// Mark Single Notification Read / Unread
+export const markNotificationRead = async (id, isRead = true) => {
+  const data = await apiRequest(`/api/notifications/${id}/read`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isRead }),
+  });
+
+  return data.data;
+};
+
+// Mark All Notifications Read
+export const markAllNotificationsRead = async () => {
+  return await apiRequest('/api/notifications/read-all', {
+    method: 'PATCH',
+  });
+};
+
+// Dismiss Single Notification
+export const dismissNotification = async (id) => {
+  return await apiRequest(`/api/notifications/${id}/dismiss`, {
+    method: 'PATCH',
+  });
+};
+
+// Dismiss All Notifications
+export const dismissAllNotifications = async () => {
+  return await apiRequest('/api/notifications/dismiss-all', {
+    method: 'PATCH',
+  });
+};

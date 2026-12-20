@@ -1,5 +1,6 @@
 
 import Transaction from '../models/Transaction.js';
+import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -93,6 +94,12 @@ export const createTransaction = async (req, res) => {
       date: parsedDate.value,
       description: parsedDescription.value,
     });
+
+    try {
+      await syncBudgetAlertsForUser(req.user._id);
+    } catch (syncError) {
+      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+    }
 
     return res.status(201).json({
       success: true,
@@ -301,6 +308,12 @@ export const updateTransaction = async (req, res) => {
       });
     }
 
+    try {
+      await syncBudgetAlertsForUser(req.user._id);
+    } catch (syncError) {
+      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+    }
+
     return res.status(200).json({
       success: true,
       message: 'Transaction updated successfully',
@@ -343,6 +356,12 @@ export const deleteTransaction = async (req, res) => {
         success: false,
         message: 'Transaction not found.',
       });
+    }
+
+    try {
+      await syncBudgetAlertsForUser(req.user._id);
+    } catch (syncError) {
+      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
     }
 
     return res.status(200).json({

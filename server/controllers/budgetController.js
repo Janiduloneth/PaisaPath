@@ -1,5 +1,6 @@
 import Budget from '../models/Budget.js';
 import Transaction from '../models/Transaction.js';
+import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
 import {
   getBudgetPeriodRange,
   isDateInBudgetRange,
@@ -222,6 +223,12 @@ export const createBudget = async (req, res) => {
       [budget],
       req.user._id
     );
+
+    try {
+      await syncBudgetAlertsForUser(req.user._id);
+    } catch (syncError) {
+      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+    }
 
     return res.status(201).json({
       success: true,
@@ -508,6 +515,12 @@ export const updateBudget = async (req, res) => {
       req.user._id
     );
 
+    try {
+      await syncBudgetAlertsForUser(req.user._id);
+    } catch (syncError) {
+      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+    }
+
     return res.status(200).json({
       success: true,
       message: 'Budget updated successfully',
@@ -557,6 +570,12 @@ export const deleteBudget = async (req, res) => {
         success: false,
         message: 'Budget not found.',
       });
+    }
+
+    try {
+      await syncBudgetAlertsForUser(req.user._id);
+    } catch (syncError) {
+      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
     }
 
     return res.status(200).json({

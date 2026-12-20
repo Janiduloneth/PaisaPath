@@ -35,9 +35,12 @@ const formatAmount = (amount) =>
 function Budgets({
   budgets = [],
   transactions = [],
+  notifications = [],
   loading = false,
   loadError = '',
   onRefreshBudgets,
+  onMarkNotificationRead,
+  onDismissNotification,
 }) {
   const [periodFilter, setPeriodFilter] = useState('all')
   const [showForm, setShowForm] = useState(false)
@@ -313,6 +316,68 @@ function Budgets({
             <p>{summary.periodExpensesLabel}</p>
           </div>
         </div>
+
+        {notifications.length > 0 && (
+          <div className="budget-alerts-strip" aria-label="Active budget check-ins">
+            <div className="budget-alerts-strip-header">
+              <div>
+                <h4>Budget Check-ins</h4>
+                <p>Supportive updates based on your recorded spending.</p>
+              </div>
+              <span className="budget-alerts-count">
+                {notifications.length} active
+              </span>
+            </div>
+
+            <div className="budget-alerts-strip-list">
+              {notifications.slice(0, 4).map((alert) => (
+                <div
+                  key={alert._id}
+                  className={`budget-alert-banner severity-${
+                    alert.severity || 'info'
+                  } ${alert.isRead ? 'read' : 'unread'}`}
+                >
+                  <div className="budget-alert-banner-content">
+                    <div className="budget-alert-banner-heading">
+                      <strong>{alert.title}</strong>
+                      <span
+                        className={`notification-threshold-badge severity-${
+                          alert.severity || 'info'
+                        }`}
+                      >
+                        {alert.thresholdKey === 'exceeded' || alert.isOverBudget
+                          ? 'Over 100%'
+                          : `${alert.thresholdPercent || alert.thresholdKey}%`}
+                      </span>
+                    </div>
+                    <p>{alert.message}</p>
+                  </div>
+
+                  <div className="budget-alert-banner-actions">
+                    {!alert.isRead && onMarkNotificationRead && (
+                      <button
+                        type="button"
+                        className="notification-action-btn"
+                        onClick={() => onMarkNotificationRead(alert._id, true)}
+                      >
+                        Mark read
+                      </button>
+                    )}
+                    {onDismissNotification && (
+                      <button
+                        type="button"
+                        className="notification-action-btn dismiss"
+                        onClick={() => onDismissNotification(alert._id)}
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {showForm && (
           <form className="transaction-form budget-form" onSubmit={handleSubmit}>
