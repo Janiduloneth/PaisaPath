@@ -591,3 +591,27 @@ export const getFinancialIntelligence = async () => {
   const data = await apiRequest('/api/financial-intelligence');
   return data.data || null;
 };
+
+// ======================================
+// PHASE 5: PAISAPATH AI API
+// ======================================
+
+export const askPaisaPathAI = async (question) => {
+  const data = await apiRequest('/api/ai/query', {
+    method: 'POST',
+    body: JSON.stringify({ question }),
+  });
+  return data.data;
+};
+
+export const getAiInsights = async () => {
+  const data = await apiRequest('/api/ai/insights');
+  return data.data || null;
+};
+
+export const dismissAiRecommendation = async (recId) => {
+  return await apiRequest(
+    `/api/ai/recommendations/${encodeURIComponent(recId)}/dismiss`,
+    { method: 'POST' }
+  );
+};

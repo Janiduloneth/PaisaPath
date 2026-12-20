@@ -5,6 +5,7 @@ import RecurringTransactions from './RecurringTransactions'
 import BillsSubscriptions from './BillsSubscriptions'
 import SavingsIntelligence from './SavingsIntelligence'
 import FinancialIntelligence from './FinancialIntelligence'
+import PaisaPathAI from './PaisaPathAI'
 import NotificationCenter from './NotificationCenter'
 import SpendingInsights from './SpendingInsights'
 import Reports from './Reports'
@@ -37,6 +38,7 @@ import {
   getNetWorthOverview,
   getDebtAccounts,
   getFinancialIntelligence,
+  getAiInsights,
 } from './api/api'
 import {
   getDateKey,
@@ -66,6 +68,7 @@ function App() {
     setBillsLoading(true)
     setSavingsIntelLoading(true)
     setFinancialIntelLoading(true)
+    setAiLoading(true)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
@@ -91,6 +94,7 @@ function App() {
     setFinancialIntelligence(null)
     setNetWorthData(null)
     setDebtData(null)
+    setAiInsights(null)
     setLoading(false)
     setGoalsLoading(false)
     setBudgetsLoading(false)
@@ -99,6 +103,7 @@ function App() {
     setBillsLoading(false)
     setSavingsIntelLoading(false)
     setFinancialIntelLoading(false)
+    setAiLoading(false)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
@@ -250,6 +255,12 @@ function App() {
     Boolean(getToken() && getCurrentUser())
   )
 
+  // Phase 5: PaisaPath AI State
+  const [aiInsights, setAiInsights] = useState(null)
+  const [aiLoading, setAiLoading] = useState(() =>
+    Boolean(getToken() && getCurrentUser())
+  )
+
   // All-time totals
   const totalIncome = transactions
     .filter((item) => item.type === 'income')
@@ -320,6 +331,7 @@ function App() {
     { name: 'Budgets', icon: '◔' },
     { name: 'Savings Goals', icon: '◎' },
     { name: 'Wealth & Debt', icon: '◆' },
+    { name: 'PaisaPath AI', icon: '✦' },
     { name: 'Spending Insights', icon: '◷' },
     { name: 'Reports', icon: '▤' },
   ]
@@ -830,6 +842,43 @@ useEffect(() => {
     }
 
     loadPhase4()
+
+    return () => {
+      isActive = false
+    }
+  }, [currentUser])
+
+  const refreshAiInsights = async () => {
+    if (!getToken()) return
+    try {
+      const data = await getAiInsights()
+      setAiInsights(data)
+    } catch (error) {
+      console.error('Refresh AI Insights Error:', error)
+    }
+  }
+
+  // Load Phase 5 AI Insights
+  useEffect(() => {
+    let isActive = true
+
+    if (!currentUser || !getToken()) {
+      return
+    }
+
+    const loadAi = async () => {
+      setAiLoading(true)
+      try {
+        const data = await getAiInsights()
+        if (isActive) setAiInsights(data)
+      } catch (error) {
+        console.error('Load AI Insights Error:', error)
+      } finally {
+        if (isActive) setAiLoading(false)
+      }
+    }
+
+    loadAi()
 
     return () => {
       isActive = false
@@ -2060,6 +2109,14 @@ useEffect(() => {
   />
 )}
 
+{activePage === 'PaisaPath AI' && (
+  <PaisaPathAI
+    insights={aiInsights}
+    loading={aiLoading}
+    onRefreshInsights={refreshAiInsights}
+  />
+)}
+
 {activePage === 'Spending Insights' && (
   <SpendingInsights transactions={transactions} />
 )}
@@ -2076,6 +2133,7 @@ useEffect(() => {
   'Budgets',
   'Savings Goals',
   'Wealth & Debt',
+  'PaisaPath AI',
   'Spending Insights',
   'Reports'
 ].includes(activePage) && renderOtherPage()}

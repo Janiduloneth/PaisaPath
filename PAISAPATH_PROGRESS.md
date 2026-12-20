@@ -37,26 +37,32 @@
   3. **Smart Savings Recommendations & Savings Forecasting** — Server-side `/api/savings-intelligence` analyzing recent `Asia/Colombo` data for grounded recommendations and baseline/optimistic/conservative completion forecasts with transparent assumptions.
 
 ### Phase 4 — Financial Intelligence (Completed)
-- **Completed:** *(committing now)*
+- **Completed:** (`76ce23f`, pushed to `origin/main`)
   1. **Advanced Spending Analysis** — 6-month `Asia/Colombo` series, month-over-month category trends, weekday vs. weekend spending behavior, and average expense size.
   2. **Financial Health Score** — Transparent 0–100 educational score across 4 equal 25-point pillars (Savings Rate, Expense-to-Income Ratio, Budget Adherence, Bills & Debt Readiness) with clear per-component explanations and insufficient-data honesty.
   3. **Cash Flow Forecasting** — 6-month projected balance combining active recurring schedules, bills/subscriptions, and recent averages across Baseline, Best-Case, and Conservative scenarios.
   4. **Net Worth Tracking** — `NetWorthItem` & `NetWorthSnapshot` models (`/api/net-worth`), manual valuation updates, historical snapshots, and explicit Verified vs. Estimate distinction.
   5. **Debt Management** — `DebtAccount` model (`/api/debts`), APR monthly-compounding payoff amortization engine, underpayment warnings, Avalanche/Snowball priority ordering, user-confirmed debt payment recording, frontend `Wealth & Debt` page, and 4 automated backend tests.
 
+### Phase 5 — PaisaPath AI (Completed)
+- **Completed:** *(committing now)*
+  1. **AI Financial Assistant & Natural Language Financial Queries** (`/api/ai/query`) — Conversational interface answering monthly/weekly spending, highest expense category, category totals, savings progress, budgets, bills, net worth, debt, and health score questions strictly from authenticated user MongoDB records.
+  2. **Personalized Recommendations & Spending Pattern Analysis** (`/api/ai/insights`, `/api/ai/recommendations/:recId/dismiss`) — Explainable recommendations (`whyThisAppears`) with persisted per-user dismissal (`UserPreference`), plus statistical category-spike & unusual-expense detection with honest data-sufficiency checks.
+  3. **AI Safety** — Per-user data isolation verified, refuses unauthorized automatic transfers, never invents numbers, documents optional server-side `AI_API_KEY` in `server/.env.example`, frontend `PaisaPath AI` page, and 3 automated backend tests.
+
 ---
 
 ## Current Phase & Active Task
 
-- **Current Phase:** Phase 5 — PaisaPath AI
-- **Active Task:** AI Financial Assistant, Personalized Recommendations, Natural Language Financial Queries, and Spending Pattern Analysis
-- **Next Phase After Current:** Phase 6 — PaisaPath Companion
+- **Current Phase:** Phase 6 — PaisaPath Companion
+- **Active Task:** Unified Smart Notification Center & Preferences, Financial Reminders (Bills/Subscriptions/Goals), Personalized Dashboard, and Mobile-Friendly Navigation
+- **Next Phase After Current:** Phase 7 — Advanced Finance
 
 ---
 
-## Latest Verification Baseline (Phase 4 Complete — Financial Intelligence)
+## Latest Verification Baseline (Phase 5 Complete — PaisaPath AI)
 
-- Backend Automated Tests (`npm --prefix server test`): **56 / 56 PASSED** (17 suites)
+- Backend Automated Tests (`npm --prefix server test`): **59 / 59 PASSED** (18 suites)
 - Backend JS Syntax Checks (`node --check`): **PASSED**
 - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
 - Frontend Production Build (`npm --prefix client run build`): **PASSED**

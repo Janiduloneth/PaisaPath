@@ -3231,6 +3231,108 @@ button {
   font-size: 13px;
 }
 
+/* =========================================
+   PAISAPATH - PHASE 5 AI ASSISTANT
+========================================= */
+
+.ai-prompt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.ai-chip-btn {
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid #334a3c;
+  background: #141f18;
+  color: #c4d8c9;
+  font-size: 12px;
+  transition: 0.2s ease;
+}
+
+.ai-chip-btn:hover {
+  background: #24382a;
+  color: var(--green);
+  border-color: #4b7358;
+}
+
+.ai-chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 380px;
+  overflow-y: auto;
+  padding: 16px;
+  margin-bottom: 16px;
+  background: #101713;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.ai-chat-bubble {
+  max-width: 88%;
+  padding: 13px 15px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-chat-bubble.assistant {
+  align-self: flex-start;
+  background: #18251d;
+  border: 1px solid #304939;
+}
+
+.ai-chat-bubble.user {
+  align-self: flex-end;
+  background: #223c2c;
+  border: 1px solid #41694f;
+}
+
+.ai-chat-bubble strong {
+  color: var(--green);
+  font-size: 11px;
+  letter-spacing: 0.4px;
+}
+
+.ai-chat-bubble p {
+  color: #edf3ee;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.ai-chat-bubble small {
+  color: #8ea094;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.ai-chat-form {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-chat-form input {
+  flex: 1;
+  min-width: 220px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #35483a;
+  background: #111a14;
+  color: #edf3ee;
+  font-size: 14px;
+}
+
+.ai-chat-form input:focus {
+  outline: none;
+  border-color: var(--green);
+}
+
+
 
 
 
