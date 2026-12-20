@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import Auth from './Auth'
 import Budgets from './Budgets'
 import RecurringTransactions from './RecurringTransactions'
+import BillsSubscriptions from './BillsSubscriptions'
 import NotificationCenter from './NotificationCenter'
 import SpendingInsights from './SpendingInsights'
 import Reports from './Reports'
@@ -28,6 +29,7 @@ import {
   dismissNotification,
   dismissAllNotifications,
   getRecurringTransactions,
+  getBills,
 } from './api/api'
 import {
   getDateKey,
@@ -54,11 +56,13 @@ function App() {
     setBudgetsLoading(true)
     setNotificationsLoading(true)
     setRecurringLoading(true)
+    setBillsLoading(true)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
     setNotificationsLoadError('')
     setRecurringLoadError('')
+    setBillsLoadError('')
     setCurrentUser(getCurrentUser())
   }
 
@@ -71,16 +75,20 @@ function App() {
     setUnreadNotificationCount(0)
     setRecurringRules([])
     setRecurringSummary(null)
+    setBills([])
+    setBillsSummary(null)
     setLoading(false)
     setGoalsLoading(false)
     setBudgetsLoading(false)
     setNotificationsLoading(false)
     setRecurringLoading(false)
+    setBillsLoading(false)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
     setNotificationsLoadError('')
     setRecurringLoadError('')
+    setBillsLoadError('')
     setShowProfileMenu(false)
     setShowForm(false)
     setEditingId(null)
@@ -203,6 +211,14 @@ function App() {
   )
   const [recurringLoadError, setRecurringLoadError] = useState('')
 
+  // Bills & Subscriptions State
+  const [bills, setBills] = useState([])
+  const [billsSummary, setBillsSummary] = useState(null)
+  const [billsLoading, setBillsLoading] = useState(() =>
+    Boolean(getToken() && getCurrentUser())
+  )
+  const [billsLoadError, setBillsLoadError] = useState('')
+
   // All-time totals
   const totalIncome = transactions
     .filter((item) => item.type === 'income')
@@ -269,6 +285,7 @@ function App() {
     { name: 'Overview', icon: '▦' },
     { name: 'Transactions', icon: '↔' },
     { name: 'Recurring', icon: '↻' },
+    { name: 'Bills & Subs', icon: '🧾' },
     { name: 'Budgets', icon: '◔' },
     { name: 'Savings Goals', icon: '◎' },
     { name: 'Spending Insights', icon: '◷' },
@@ -441,6 +458,23 @@ useEffect(() => {
     await refreshBudgets()
   }
 
+  const refreshBillsAndLinkedData = async () => {
+    if (!getToken()) return
+
+    setBillsLoadError('')
+    try {
+      const result = await getBills()
+      setBills(result.bills)
+      setBillsSummary(result.summary)
+    } catch (error) {
+      setBillsLoadError(
+        error.message || 'Failed to load bills and subscriptions.'
+      )
+    }
+
+    await refreshRecurringAndLinkedData()
+  }
+
   const handleMarkNotificationRead = async (id, isRead = true) => {
     try {
       const updated = await markNotificationRead(id, isRead)
@@ -607,6 +641,45 @@ useEffect(() => {
     }
 
     loadRecurring()
+
+    return () => {
+      isActive = false
+    }
+  }, [currentUser])
+
+  // Load Bills & Subscriptions
+  useEffect(() => {
+    let isActive = true
+
+    if (!currentUser || !getToken()) {
+      return
+    }
+
+    const loadBills = async () => {
+      setBillsLoading(true)
+      setBillsLoadError('')
+
+      try {
+        const result = await getBills()
+
+        if (isActive) {
+          setBills(result.bills)
+          setBillsSummary(result.summary)
+        }
+      } catch (error) {
+        if (isActive) {
+          setBillsLoadError(
+            error.message || 'Failed to load bills and subscriptions.'
+          )
+        }
+      } finally {
+        if (isActive) {
+          setBillsLoading(false)
+        }
+      }
+    }
+
+    loadBills()
 
     return () => {
       isActive = false
@@ -1786,6 +1859,16 @@ useEffect(() => {
   />
 )}
 
+{activePage === 'Bills & Subs' && (
+  <BillsSubscriptions
+    bills={bills}
+    summary={billsSummary}
+    loading={billsLoading}
+    loadError={billsLoadError}
+    onRefreshAll={refreshBillsAndLinkedData}
+  />
+)}
+
 {activePage === 'Budgets' && (
   <Budgets
     budgets={budgets}
@@ -1813,6 +1896,7 @@ useEffect(() => {
   'Overview',
   'Transactions',
   'Recurring',
+  'Bills & Subs',
   'Budgets',
   'Savings Goals',
   'Spending Insights',

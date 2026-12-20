@@ -403,3 +403,53 @@ export const processRecurringTransactions = async () => {
     method: 'POST',
   });
 };
+
+// ======================================
+// BILLS & SUBSCRIPTIONS API
+// ======================================
+
+export const getBills = async () => {
+  const data = await apiRequest('/api/bills');
+
+  return {
+    bills: Array.isArray(data.data) ? data.data : [],
+    summary: data.summary || null,
+  };
+};
+
+export const addBill = async (bill) => {
+  const data = await apiRequest('/api/bills', {
+    method: 'POST',
+    body: JSON.stringify(bill),
+  });
+
+  return data.data;
+};
+
+export const updateBill = async (id, bill) => {
+  const data = await apiRequest(`/api/bills/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(bill),
+  });
+
+  return data.data;
+};
+
+export const payBill = async (id, recordTransaction = true) => {
+  return await apiRequest(`/api/bills/${id}/pay`, {
+    method: 'PATCH',
+    body: JSON.stringify({ recordTransaction }),
+  });
+};
+
+export const markBillUnpaid = async (id) => {
+  return await apiRequest(`/api/bills/${id}/unpaid`, {
+    method: 'PATCH',
+  });
+};
+
+export const deleteBill = async (id) => {
+  return await apiRequest(`/api/bills/${id}`, {
+    method: 'DELETE',
+  });
+};

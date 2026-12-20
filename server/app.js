@@ -6,6 +6,7 @@ import savingsGoalRoutes from './routes/savingsGoalRoutes.js';
 import budgetRoutes from './routes/budgetRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import recurringTransactionRoutes from './routes/recurringTransactionRoutes.js';
+import billRoutes from './routes/billRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 
@@ -81,6 +82,7 @@ app.use('/api/savings-goals', savingsGoalRoutes);
 app.use('/api/budgets', budgetRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/recurring-transactions', recurringTransactionRoutes);
+app.use('/api/bills', billRoutes);
 
 // Health / Test Route
 app.get('/', (req, res) => {

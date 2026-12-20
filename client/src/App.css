@@ -3098,4 +3098,21 @@ button {
   margin-left: 0;
 }
 
+.bill-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  color: #c4d8c9;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.bill-checkbox-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--green);
+}
+
+
 

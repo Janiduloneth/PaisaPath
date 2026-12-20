@@ -19,6 +19,14 @@ export const RECURRING_STATUSES = Object.freeze([
   'cancelled',
   'completed',
 ]);
+export const BILL_KINDS = Object.freeze(['bill', 'subscription']);
+export const BILLING_FREQUENCIES = Object.freeze([
+  'one_time',
+  'weekly',
+  'monthly',
+  'quarterly',
+  'yearly',
+]);
 
 export const MAX_AMOUNT = 1_000_000_000_000; // 1 trillion upper safety bound
 const MIN_YEAR = 1900;
@@ -320,6 +328,53 @@ export const parseDateKeyString = (
   }
 
   return { value: trimmed };
+};
+
+export const parseBillKind = (value) => {
+  if (typeof value !== 'string') {
+    return { error: 'Type must be bill or subscription.' };
+  }
+
+  const normalized = value.trim().toLowerCase();
+  if (!BILL_KINDS.includes(normalized)) {
+    return { error: 'Type must be bill or subscription.' };
+  }
+
+  return { value: normalized };
+};
+
+export const parseBillingFrequency = (value) => {
+  if (typeof value !== 'string') {
+    return {
+      error: 'Billing frequency must be one_time, weekly, monthly, quarterly, or yearly.',
+    };
+  }
+
+  const normalized = value.trim().toLowerCase();
+  if (!BILLING_FREQUENCIES.includes(normalized)) {
+    return {
+      error: 'Billing frequency must be one_time, weekly, monthly, quarterly, or yearly.',
+    };
+  }
+
+  return { value: normalized };
+};
+
+export const parseReminderDays = (value, { defaultValue = 3 } = {}) => {
+  if (value === undefined || value === null || value === '') {
+    return { value: defaultValue };
+  }
+
+  if (typeof value === 'boolean' || typeof value === 'object') {
+    return { error: 'Reminder days must be a whole number between 0 and 30.' };
+  }
+
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 30) {
+    return { error: 'Reminder days must be a whole number between 0 and 30.' };
+  }
+
+  return { value: parsed };
 };
 
 export const parseDateValue = (

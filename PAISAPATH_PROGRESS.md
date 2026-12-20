@@ -18,29 +18,31 @@
   - Permanent Node built-in backend automated test suite (`npm --prefix server test`).
 - **Key Commits:** `c547131`, `b9d3127`, `565e229`, `11b1625`, `311be32`, `4e66e1d` (pushed to `origin/main`).
 
-### Phase 2 — Smart Money Management (In Progress)
+### Phase 2 — Smart Money Management (Completed)
 - **Completed:**
   1. **Smart Budget Management** (`822f501`, pushed to `origin/main`)
      - Monthly & weekly budgets (overall and category-based), duplicate prevention, real expense spending calculations, `Asia/Colombo` period boundaries, MongoDB persistence, per-user isolation, frontend Budgets page, 8 automated backend tests.
   2. **Smart Budget Alerts & Notification Center** (`69f7018`, pushed to `origin/main`)
      - 50%, 75%, 90%, 100%, and over-100% (`exceeded`) alert generation with supportive language, MongoDB persistence, duplicate prevention (including dismissed alerts), transaction edit/delete & budget deletion reconciliation, responsive Notification Center with unread/read/dismiss states, 6 automated backend tests.
-  3. **Recurring Transactions** *(completed, committing now)*
+  3. **Recurring Transactions** (`82cd147`, pushed to `origin/main`)
      - Daily, weekly, monthly (month-end clamping + anchor preservation), and yearly (leap-day aware) schedules for recurring income and expenses in `Asia/Colombo`.
      - Start date, optional end date, automatic idempotent transaction generation (partial unique index on `Transaction(user, recurringRule, occurrenceKey)`), pause/resume/cancel/edit/delete lifecycle, automatic budget alert sync, frontend `Recurring` page, 5 automated backend tests.
+  4. **Bills & Subscription Management** *(completed, committing now)*
+     - Bills & subscriptions tracking (`one_time`, `weekly`, `monthly`, `quarterly`, `yearly`), due dates & upcoming reminders (`Asia/Colombo`), paid/unpaid/overdue status computation, one-click Mark Paid (records expense transaction, syncs budget alerts, advances recurring due dates), optional Recurring Transaction linkage, monthly/yearly subscription cost summaries, frontend `Bills & Subs` page, 5 automated backend tests.
 
 ---
 
 ## Current Phase & Active Task
 
-- **Current Phase:** Phase 2 — Smart Money Management
-- **Active Task:** Feature 2 — Bills & Subscription Management
-- **Next Task After Current:** Phase 3 — Smart Savings Recommendations
+- **Current Phase:** Phase 3 — Savings Intelligence
+- **Active Task:** Smart Savings Recommendations, Goal Milestones, Automated Savings Plans, and Savings Forecasting
+- **Next Phase After Current:** Phase 4 — Financial Intelligence
 
 ---
 
-## Latest Verification Baseline (Recurring Transactions)
+## Latest Verification Baseline (Phase 2 Complete — Bills & Subscriptions)
 
-- Backend Automated Tests (`npm --prefix server test`): **43 / 43 PASSED** (11 suites)
+- Backend Automated Tests (`npm --prefix server test`): **48 / 48 PASSED** (13 suites)
 - Backend JS Syntax Checks (`node --check`): **PASSED**
 - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
 - Frontend Production Build (`npm --prefix client run build`): **PASSED**
