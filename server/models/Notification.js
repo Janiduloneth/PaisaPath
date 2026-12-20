@@ -26,7 +26,7 @@ const notificationSchema = new mongoose.Schema(
 
     type: {
       type: String,
-      enum: ['budget_alert', 'goal_milestone', 'bill_reminder'],
+      enum: ['budget_alert', 'goal_milestone', 'bill_reminder', 'goal_reminder'],
       default: 'budget_alert',
       required: true,
     },
@@ -43,6 +43,19 @@ const notificationSchema = new mongoose.Schema(
       ref: 'SavingsGoal',
       default: null,
       index: true,
+    },
+
+    bill: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'BillSubscription',
+      default: null,
+      index: true,
+    },
+
+    reminderKey: {
+      type: String,
+      trim: true,
+      default: null,
     },
 
     budgetPeriod: {
@@ -173,7 +186,21 @@ notificationSchema.index(
   { user: 1, goal: 1, thresholdKey: 1 },
   {
     unique: true,
-    partialFilterExpression: { goal: { $exists: true, $ne: null } },
+    partialFilterExpression: {
+      type: 'goal_milestone',
+      goal: { $exists: true, $ne: null },
+    },
+  }
+);
+
+// Prevent duplicate bill/subscription/goal financial reminders
+notificationSchema.index(
+  { user: 1, reminderKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      reminderKey: { $type: 'string', $gt: '' },
+    },
   }
 );
 

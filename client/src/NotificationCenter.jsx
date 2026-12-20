@@ -8,6 +8,12 @@ const formatAmount = (amount) =>
   })
 
 const getThresholdBadgeLabel = (notification) => {
+  if (notification.type === 'bill_reminder') {
+    return notification.isOverBudget ? 'Overdue Bill' : 'Bill Reminder'
+  }
+  if (notification.type === 'goal_reminder') {
+    return 'Goal Reminder'
+  }
   if (notification.thresholdKey === 'exceeded' || notification.isOverBudget) {
     return 'Over 100%'
   }
@@ -27,6 +33,8 @@ function NotificationCenter({
   unreadCount = 0,
   loading = false,
   loadError = '',
+  notificationPreferences = null,
+  onUpdatePreferences,
   onRefresh,
   onMarkRead,
   onMarkAllRead,
@@ -34,8 +42,10 @@ function NotificationCenter({
   onDismissAll,
   onNavigateToBudgets,
   onNavigateToGoals,
+  onNavigateToBills,
 }) {
   const [isOpen, setIsOpen] = useState(false)
+  const [showPrefs, setShowPrefs] = useState(false)
   const [filter, setFilter] = useState('all')
   const [busyId, setBusyId] = useState(null)
   const [bulkBusy, setBulkBusy] = useState(false)
@@ -155,15 +165,68 @@ function NotificationCenter({
               </p>
             </div>
 
-            <button
-              type="button"
-              className="notification-close-btn"
-              onClick={() => setIsOpen(false)}
-              aria-label="Close notifications"
-            >
-              ✕
-            </button>
+            <div className="notification-header-controls">
+              {onUpdatePreferences && (
+                <button
+                  type="button"
+                  className="notification-filter-btn"
+                  onClick={() => setShowPrefs((prev) => !prev)}
+                  aria-expanded={showPrefs}
+                >
+                  {showPrefs ? 'Hide Prefs' : '⚙ Prefs'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="notification-close-btn"
+                onClick={() => setIsOpen(false)}
+                aria-label="Close notifications"
+              >
+                ✕
+              </button>
+            </div>
           </div>
+
+          {showPrefs && notificationPreferences && onUpdatePreferences && (
+            <div className="notification-prefs-panel">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={notificationPreferences.budgetAlerts !== false}
+                  onChange={(e) =>
+                    onUpdatePreferences({
+                      budgetAlerts: e.target.checked,
+                    })
+                  }
+                />
+                Budget usage alerts (50%–100%+)
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={notificationPreferences.goalMilestones !== false}
+                  onChange={(e) =>
+                    onUpdatePreferences({
+                      goalMilestones: e.target.checked,
+                    })
+                  }
+                />
+                Goal milestone celebrations
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={notificationPreferences.billReminders !== false}
+                  onChange={(e) =>
+                    onUpdatePreferences({
+                      billReminders: e.target.checked,
+                    })
+                  }
+                />
+                Upcoming bill & goal reminders
+              </label>
+            </div>
+          )}
 
           <div className="notification-toolbar">
             <div className="notification-filter-tabs" role="tablist">
@@ -279,16 +342,23 @@ function NotificationCenter({
                         </span>
                         <span
                           className={`budget-period-badge ${
-                            notification.type === 'goal_milestone'
+                            notification.type === 'goal_milestone' ||
+                            notification.type === 'goal_reminder'
                               ? 'monthly'
-                              : notification.budgetPeriod || 'monthly'
+                              : notification.type === 'bill_reminder'
+                                ? 'weekly'
+                                : notification.budgetPeriod || 'monthly'
                           }`}
                         >
                           {notification.type === 'goal_milestone'
                             ? 'Goal Milestone'
-                            : notification.budgetPeriod === 'weekly'
-                              ? 'Weekly'
-                              : 'Monthly'}
+                            : notification.type === 'bill_reminder'
+                              ? 'Bill / Sub'
+                              : notification.type === 'goal_reminder'
+                                ? 'Goal Target'
+                                : notification.budgetPeriod === 'weekly'
+                                  ? 'Weekly'
+                                  : 'Monthly'}
                         </span>
                       </div>
 
@@ -320,7 +390,8 @@ function NotificationCenter({
                         {notification.isRead ? 'Mark unread' : 'Mark read'}
                       </button>
 
-                      {notification.type === 'goal_milestone' &&
+                      {(notification.type === 'goal_milestone' ||
+                        notification.type === 'goal_reminder') &&
                         onNavigateToGoals && (
                           <button
                             type="button"
@@ -334,7 +405,21 @@ function NotificationCenter({
                           </button>
                         )}
 
-                      {notification.type !== 'goal_milestone' &&
+                      {notification.type === 'bill_reminder' &&
+                        onNavigateToBills && (
+                          <button
+                            type="button"
+                            className="notification-action-btn"
+                            onClick={() => {
+                              onNavigateToBills()
+                              setIsOpen(false)
+                            }}
+                          >
+                            View Bills
+                          </button>
+                        )}
+
+                      {notification.type === 'budget_alert' &&
                         onNavigateToBudgets && (
                           <button
                             type="button"

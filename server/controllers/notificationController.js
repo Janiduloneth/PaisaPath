@@ -1,9 +1,32 @@
+import mongoose from 'mongoose';
 import Notification from '../models/Notification.js';
+import UserPreference from '../models/UserPreference.js';
 import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
 import { syncGoalMilestonesForUser } from '../services/goalMilestoneService.js';
+import { syncFinancialRemindersForUser } from '../services/financialReminderService.js';
 import { isPlainObject, isValidObjectId } from '../utils/validation.js';
 
 const NOTIFICATION_FILTERS = Object.freeze(['all', 'unread']);
+
+const getAllowedNotificationTypes = async (userId) => {
+  const isDbConnected = mongoose.connection.readyState === 1;
+  if (!isDbConnected && UserPreference.findOne === mongoose.Model.findOne) {
+    return null;
+  }
+
+  const prefs = await UserPreference.findOne({ user: userId });
+  const np = prefs?.notificationPreferences;
+  if (!np) return null;
+
+  const allowed = new Set();
+  if (np.budgetAlerts !== false) allowed.add('budget_alert');
+  if (np.goalMilestones !== false) allowed.add('goal_milestone');
+  if (np.billReminders !== false) {
+    allowed.add('bill_reminder');
+    allowed.add('goal_reminder');
+  }
+  return allowed;
+};
 
 const fetchActiveNotificationsResponse = async (userId, filter = 'all') => {
   const allActive = await Notification.find({
@@ -11,7 +34,10 @@ const fetchActiveNotificationsResponse = async (userId, filter = 'all') => {
     isDismissed: false,
   }).sort({ createdAt: -1 });
 
-  const list = Array.isArray(allActive) ? allActive : [];
+  const allowedTypes = await getAllowedNotificationTypes(userId);
+  const list = (Array.isArray(allActive) ? allActive : []).filter(
+    (item) => !allowedTypes || allowedTypes.has(item.type)
+  );
   const unreadCount = list.filter((item) => !item.isRead).length;
   const filtered =
     filter === 'unread' ? list.filter((item) => !item.isRead) : list;
@@ -44,6 +70,7 @@ export const getNotifications = async (req, res) => {
 
     await syncBudgetAlertsForUser(req.user._id);
     await syncGoalMilestonesForUser(req.user._id);
+    await syncFinancialRemindersForUser(req.user._id);
 
     const result = await fetchActiveNotificationsResponse(req.user._id, filter);
 
@@ -66,6 +93,7 @@ export const refreshNotifications = async (req, res) => {
   try {
     const syncSummary = await syncBudgetAlertsForUser(req.user._id);
     await syncGoalMilestonesForUser(req.user._id);
+    await syncFinancialRemindersForUser(req.user._id);
     const result = await fetchActiveNotificationsResponse(req.user._id, 'all');
 
     return res.status(200).json({

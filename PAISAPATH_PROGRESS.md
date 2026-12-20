@@ -45,24 +45,31 @@
   5. **Debt Management** — `DebtAccount` model (`/api/debts`), APR monthly-compounding payoff amortization engine, underpayment warnings, Avalanche/Snowball priority ordering, user-confirmed debt payment recording, frontend `Wealth & Debt` page, and 4 automated backend tests.
 
 ### Phase 5 — PaisaPath AI (Completed)
+- **Completed:** (`2e9fa7c`, pushed to `origin/main`)
+  1. **AI Financial Assistant & Natural Language Financial Queries** (`/api/ai/query`) — Conversational interface grounded strictly in authenticated user MongoDB records.
+  2. **Personalized Recommendations & Spending Pattern Analysis** (`/api/ai/insights`, `/api/ai/recommendations/:recId/dismiss`) — Explainable recommendations (`whyThisAppears`) with persisted per-user dismissal, plus statistical category-spike & unusual-expense detection with honest data-sufficiency checks.
+  3. **AI Safety** — Per-user isolation verified, refuses unauthorized automatic transfers, never invents numbers, documents optional server-side `AI_API_KEY` in `server/.env.example`.
+
+### Phase 6 — PaisaPath Companion (Completed)
 - **Completed:** *(committing now)*
-  1. **AI Financial Assistant & Natural Language Financial Queries** (`/api/ai/query`) — Conversational interface answering monthly/weekly spending, highest expense category, category totals, savings progress, budgets, bills, net worth, debt, and health score questions strictly from authenticated user MongoDB records.
-  2. **Personalized Recommendations & Spending Pattern Analysis** (`/api/ai/insights`, `/api/ai/recommendations/:recId/dismiss`) — Explainable recommendations (`whyThisAppears`) with persisted per-user dismissal (`UserPreference`), plus statistical category-spike & unusual-expense detection with honest data-sufficiency checks.
-  3. **AI Safety** — Per-user data isolation verified, refuses unauthorized automatic transfers, never invents numbers, documents optional server-side `AI_API_KEY` in `server/.env.example`, frontend `PaisaPath AI` page, and 3 automated backend tests.
+  1. **Unified Smart Notification Center & Preferences** (`/api/preferences`, `NotificationCenter.jsx`) — Unifies Budget Alerts, Goal Milestones, and Financial Reminders with persisted user preferences (`budgetAlerts`, `goalMilestones`, `billReminders`, `defaultReminderDaysBefore`).
+  2. **Financial Reminders** (`financialReminderService.js`) — Deduplicated reminders for upcoming/overdue bills, subscriptions, and approaching goal target dates, honoring user preferences and auto-cleaning stale reminders.
+  3. **Personalized Dashboard** — User-configurable Overview sections persisted in MongoDB (`dashboardSections`), Quick Actions bar, and Upcoming Payment Reminders summary widget.
+  4. **Mobile-Friendly Experience** — Touch-friendly (`min-height: 44px`) slide-out mobile navigation drawer with backdrop overlay, responsive tables and controls, and 2 new automated backend tests.
 
 ---
 
 ## Current Phase & Active Task
 
-- **Current Phase:** Phase 6 — PaisaPath Companion
-- **Active Task:** Unified Smart Notification Center & Preferences, Financial Reminders (Bills/Subscriptions/Goals), Personalized Dashboard, and Mobile-Friendly Navigation
-- **Next Phase After Current:** Phase 7 — Advanced Finance
+- **Current Phase:** Phase 7 — Advanced Finance
+- **Active Task:** Multiple Accounts (with double-count-proof transfers), Multiple Currencies (decimal handling & conversion transparency), Long-Term Financial Goal Planning, and Manual Investment Portfolio Tracking
+- **Next Phase After Current:** Phase 8 — Professional Product Launch
 
 ---
 
-## Latest Verification Baseline (Phase 5 Complete — PaisaPath AI)
+## Latest Verification Baseline (Phase 6 Complete — PaisaPath Companion)
 
-- Backend Automated Tests (`npm --prefix server test`): **59 / 59 PASSED** (18 suites)
+- Backend Automated Tests (`npm --prefix server test`): **61 / 61 PASSED** (19 suites)
 - Backend JS Syntax Checks (`node --check`): **PASSED**
 - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
 - Frontend Production Build (`npm --prefix client run build`): **PASSED**

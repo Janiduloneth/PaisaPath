@@ -39,6 +39,8 @@ import {
   getDebtAccounts,
   getFinancialIntelligence,
   getAiInsights,
+  getUserPreferences,
+  updateUserPreferences,
 } from './api/api'
 import {
   getDateKey,
@@ -51,6 +53,9 @@ import './App.css'
 
 function App() {
   const [activePage, setActivePage] = useState('Overview')
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [showCustomizeDashboard, setShowCustomizeDashboard] = useState(false)
+  const [userPreferences, setUserPreferences] = useState(null)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [apiStatus, setApiStatus] = useState('Checking...')
   const [transactions, setTransactions] = useState([])
@@ -95,6 +100,9 @@ function App() {
     setNetWorthData(null)
     setDebtData(null)
     setAiInsights(null)
+    setUserPreferences(null)
+    setMobileNavOpen(false)
+    setShowCustomizeDashboard(false)
     setLoading(false)
     setGoalsLoading(false)
     setBudgetsLoading(false)
@@ -885,6 +893,71 @@ useEffect(() => {
     }
   }, [currentUser])
 
+  // Load Phase 6 User Preferences
+  useEffect(() => {
+    let isActive = true
+
+    if (!currentUser || !getToken()) {
+      return
+    }
+
+    const loadPrefs = async () => {
+      try {
+        const data = await getUserPreferences()
+        if (isActive && data) setUserPreferences(data)
+      } catch (error) {
+        console.error('Load Preferences Error:', error)
+      }
+    }
+
+    loadPrefs()
+
+    return () => {
+      isActive = false
+    }
+  }, [currentUser])
+
+  const handleUpdateNotificationPreferences = async (patch) => {
+    try {
+      const next = await updateUserPreferences({
+        notificationPreferences: patch,
+      })
+      if (next) setUserPreferences(next)
+      await refreshBudgetAlerts()
+    } catch (error) {
+      console.error('Update Notification Preferences Error:', error)
+    }
+  }
+
+  const handleToggleDashboardSection = async (sectionId) => {
+    const currentSections = userPreferences?.dashboardSections || [
+      { id: 'balance_summary', label: 'Balance & Monthly Summary', enabled: true },
+      { id: 'quick_actions', label: 'Quick Actions', enabled: true },
+      { id: 'upcoming_reminders', label: 'Upcoming Bill & Goal Reminders', enabled: true },
+      { id: 'savings_goals', label: 'My Savings Goals', enabled: true },
+      { id: 'spending_insights', label: 'Spending Insights', enabled: true },
+      { id: 'recent_transactions', label: 'Recent Transactions', enabled: true },
+    ]
+    const updatedSections = currentSections.map((sec) =>
+      sec.id === sectionId ? { ...sec, enabled: !sec.enabled } : sec
+    )
+    try {
+      const next = await updateUserPreferences({
+        dashboardSections: updatedSections,
+      })
+      if (next) setUserPreferences(next)
+    } catch (error) {
+      console.error('Update Dashboard Layout Error:', error)
+    }
+  }
+
+  const isDashboardSectionEnabled = (sectionId) => {
+    const sections = userPreferences?.dashboardSections
+    if (!Array.isArray(sections) || sections.length === 0) return true
+    const found = sections.find((s) => s.id === sectionId)
+    return found ? Boolean(found.enabled) : true
+  }
+
   // Transaction Form Change
   const handleFormChange = (e) => {
     const { name, value } = e.target
@@ -1268,6 +1341,89 @@ useEffect(() => {
     // Render Overview Page
   const renderOverview = () => (
     <>
+      <div className="dashboard-customize-bar">
+        <span className="muted-text">
+          Personalize your PaisaPath home dashboard
+        </span>
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => setShowCustomizeDashboard((prev) => !prev)}
+        >
+          {showCustomizeDashboard ? 'Done Customizing' : '⚙ Customize Dashboard'}
+        </button>
+      </div>
+
+      {showCustomizeDashboard && (
+        <div className="panel dashboard-customize-panel">
+          <div className="dashboard-customize-options">
+            {(
+              userPreferences?.dashboardSections || [
+                { id: 'balance_summary', label: 'Balance & Monthly Summary', enabled: true },
+                { id: 'quick_actions', label: 'Quick Actions', enabled: true },
+                { id: 'upcoming_reminders', label: 'Upcoming Bill & Goal Reminders', enabled: true },
+                { id: 'savings_goals', label: 'My Savings Goals', enabled: true },
+                { id: 'spending_insights', label: 'Spending Insights', enabled: true },
+                { id: 'recent_transactions', label: 'Recent Transactions', enabled: true },
+              ]
+            ).map((sec) => (
+              <label key={sec.id} className="dashboard-section-toggle">
+                <input
+                  type="checkbox"
+                  checked={Boolean(sec.enabled)}
+                  onChange={() => handleToggleDashboardSection(sec.id)}
+                />
+                {sec.label}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {isDashboardSectionEnabled('quick_actions') && (
+        <section className="quick-actions-bar" aria-label="Quick actions">
+          <button
+            type="button"
+            className="quick-action-btn"
+            onClick={() => {
+              setActivePage('Transactions')
+              setShowForm(true)
+            }}
+          >
+            + Add Transaction
+          </button>
+          <button
+            type="button"
+            className="quick-action-btn"
+            onClick={() => setActivePage('Budgets')}
+          >
+            ◔ Manage Budgets
+          </button>
+          <button
+            type="button"
+            className="quick-action-btn"
+            onClick={() => setActivePage('Bills & Subs')}
+          >
+            🧾 Bills & Subs
+          </button>
+          <button
+            type="button"
+            className="quick-action-btn"
+            onClick={() => setActivePage('Savings Goals')}
+          >
+            ◎ Savings Goals
+          </button>
+          <button
+            type="button"
+            className="quick-action-btn"
+            onClick={() => setActivePage('PaisaPath AI')}
+          >
+            ✦ Ask PaisaPath AI
+          </button>
+        </section>
+      )}
+
+      {isDashboardSectionEnabled('balance_summary') && (
       <section className="balance-section">
         <div className="balance-card">
           <div className="card-top">
@@ -1302,8 +1458,44 @@ useEffect(() => {
           <small>For this month</small>
         </div>
       </section>
+      )}
 
+      {isDashboardSectionEnabled('upcoming_reminders') &&
+        Array.isArray(billsSummary?.upcomingReminders) &&
+        billsSummary.upcomingReminders.length > 0 && (
+          <section className="panel overview-reminders-panel">
+            <div className="panel-heading">
+              <div>
+                <h3>Upcoming Payment Reminders</h3>
+                <p>Stay ahead of your upcoming and overdue bills.</p>
+              </div>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => setActivePage('Bills & Subs')}
+              >
+                Manage Bills →
+              </button>
+            </div>
+            <div className="budget-alerts-strip-list">
+              {billsSummary.upcomingReminders.slice(0, 3).map((rem) => (
+                <div className="budget-alert-banner unread" key={rem._id}>
+                  <div className="budget-alert-banner-content">
+                    <strong>{rem.name}</strong>
+                    <p>
+                      {rem.message} · Rs. {formatAmount(rem.amount)}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+      {(isDashboardSectionEnabled('savings_goals') ||
+        isDashboardSectionEnabled('spending_insights')) && (
       <section className="dashboard-grid">
+        {isDashboardSectionEnabled('savings_goals') && (
         <div className="panel savings-panel">
           <div className="panel-heading">
             <div>
@@ -1357,7 +1549,9 @@ useEffect(() => {
             })
           )}
         </div>
+        )}
 
+        {isDashboardSectionEnabled('spending_insights') && (
         <div className="panel spending-panel">
           <div className="panel-heading">
             <div>
@@ -1400,8 +1594,11 @@ useEffect(() => {
             ))
           )}
         </div>
+        )}
       </section>
+      )}
 
+      {isDashboardSectionEnabled('recent_transactions') && (
       <section className="dashboard-grid lower-grid">
         <div className="panel transactions-panel">
           <div className="panel-heading">
@@ -1447,6 +1644,7 @@ useEffect(() => {
           </p>
         </div>
       </section>
+      )}
     </>
   )
 
@@ -1943,7 +2141,15 @@ useEffect(() => {
   // Main Dashboard
   return (
     <div className="app">
-      <aside className="sidebar">
+      {mobileNavOpen && (
+        <div
+          className="mobile-nav-backdrop"
+          onClick={() => setMobileNavOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}>
         <div className="brand">
           <div className="brand-icon">P</div>
 
@@ -1955,7 +2161,7 @@ useEffect(() => {
 
         <div className="menu-label">MENU</div>
 
-        <nav className="navigation">
+        <nav className="navigation" aria-label="Main navigation">
           {menu.map((item) => (
             <button
               key={item.name}
@@ -1964,7 +2170,10 @@ useEffect(() => {
                   ? 'nav-item active'
                   : 'nav-item'
               }
-              onClick={() => setActivePage(item.name)}
+              onClick={() => {
+                setActivePage(item.name)
+                setMobileNavOpen(false)
+              }}
             >
               <span className="nav-icon">{item.icon}</span>
               {item.name}
@@ -2012,7 +2221,17 @@ useEffect(() => {
 
       <main className="main-content">
         <header className="topbar">
-          <div>
+          <div className="topbar-title-block">
+            <button
+              type="button"
+              className="mobile-menu-toggle"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+            >
+              ☰ Menu
+            </button>
+
             <div className="breadcrumb">
               PaisaPath / {activePage}
             </div>
@@ -2041,6 +2260,8 @@ useEffect(() => {
               unreadCount={unreadNotificationCount}
               loading={notificationsLoading}
               loadError={notificationsLoadError}
+              notificationPreferences={userPreferences?.notificationPreferences}
+              onUpdatePreferences={handleUpdateNotificationPreferences}
               onRefresh={refreshBudgetAlerts}
               onMarkRead={handleMarkNotificationRead}
               onMarkAllRead={handleMarkAllNotificationsRead}
@@ -2048,6 +2269,7 @@ useEffect(() => {
               onDismissAll={handleDismissAllNotifications}
               onNavigateToBudgets={() => setActivePage('Budgets')}
               onNavigateToGoals={() => setActivePage('Savings Goals')}
+              onNavigateToBills={() => setActivePage('Bills & Subs')}
             />
 
             <button

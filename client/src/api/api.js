@@ -615,3 +615,20 @@ export const dismissAiRecommendation = async (recId) => {
     { method: 'POST' }
   );
 };
+
+// ======================================
+// PHASE 6: USER PREFERENCES API
+// ======================================
+
+export const getUserPreferences = async () => {
+  const data = await apiRequest('/api/preferences');
+  return data.data || null;
+};
+
+export const updateUserPreferences = async (preferences) => {
+  const data = await apiRequest('/api/preferences', {
+    method: 'PUT',
+    body: JSON.stringify(preferences),
+  });
+  return data.data || null;
+};

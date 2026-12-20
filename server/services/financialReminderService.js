@@ -1,0 +1,194 @@
+import mongoose from 'mongoose';
+import BillSubscription from '../models/BillSubscription.js';
+import SavingsGoal from '../models/SavingsGoal.js';
+import Notification from '../models/Notification.js';
+import UserPreference from '../models/UserPreference.js';
+import { getColomboDateKey } from '../utils/budgetDateUtils.js';
+import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
+import { computeDaysBetweenKeys } from '../controllers/billController.js';
+
+const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
+
+const formatAmount = (amount) =>
+  Number(amount || 0).toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+
+const areModelsReadyForReminderSync = () => {
+  const isDbConnected = mongoose.connection.readyState === 1;
+  const billAvailable = isDbConnected || BillSubscription.find !== mongoose.Model.find;
+  const notifAvailable = isDbConnected || Notification.find !== mongoose.Model.find;
+  return billAvailable && notifAvailable;
+};
+
+// Synchronize deduplicated financial reminders for upcoming/overdue bills, subscriptions, and goal target dates
+export const syncFinancialRemindersForUser = async (
+  userId,
+  referenceDate = new Date()
+) => {
+  if (!userId || !areModelsReadyForReminderSync()) {
+    return { createdCount: 0, removedCount: 0 };
+  }
+
+  const todayKey = getColomboTodayKey(referenceDate);
+  let defaultReminderDays = 3;
+
+  const isDbConnected = mongoose.connection.readyState === 1;
+  if (isDbConnected || UserPreference.findOne !== mongoose.Model.findOne) {
+    const prefs = await UserPreference.findOne({ user: userId });
+    if (prefs?.notificationPreferences?.billReminders === false) {
+      return { createdCount: 0, removedCount: 0 };
+    }
+    if (Number.isInteger(prefs?.notificationPreferences?.defaultReminderDaysBefore)) {
+      defaultReminderDays = prefs.notificationPreferences.defaultReminderDaysBefore;
+    }
+  }
+
+  const rawBills = await BillSubscription.find({ user: userId });
+  const bills = Array.isArray(rawBills) ? rawBills.map(toPlain) : [];
+
+  const goalsAvailable = isDbConnected || SavingsGoal.find !== mongoose.Model.find;
+  const rawGoals = goalsAvailable ? await SavingsGoal.find({ user: userId }) : [];
+  const goals = Array.isArray(rawGoals) ? rawGoals.map(toPlain) : [];
+
+  const rawExisting = await Notification.find({ user: userId });
+  const existingReminders = (Array.isArray(rawExisting) ? rawExisting.map(toPlain) : []).filter(
+    (n) => n.type === 'bill_reminder' || n.type === 'goal_reminder'
+  );
+
+  const activeExpectedKeys = new Set();
+  const desiredReminders = [];
+
+  // 1. Bills & Subscriptions reminders
+  for (const bill of bills) {
+    if (bill.status === 'paid') continue;
+
+    const daysUntil = computeDaysBetweenKeys(todayKey, bill.dueDate);
+    const windowDays =
+      Number.isInteger(bill.reminderDaysBefore)
+        ? bill.reminderDaysBefore
+        : defaultReminderDays;
+
+    if (daysUntil > windowDays) continue;
+
+    const isOverdue = daysUntil < 0;
+    const reminderKey = `bill:${String(bill._id)}:${bill.dueDate}:${isOverdue ? 'overdue' : 'upcoming'}`;
+    activeExpectedKeys.add(reminderKey);
+
+    desiredReminders.push({
+      user: userId,
+      type: 'bill_reminder',
+      budget: null,
+      goal: null,
+      bill: bill._id,
+      reminderKey,
+      budgetPeriod: null,
+      budgetScope: null,
+      budgetCategory: bill.category || 'Bills',
+      periodKey: `bill:${bill.dueDate}`,
+      periodLabel: bill.dueDate,
+      thresholdKey: isOverdue ? 'exceeded' : '90',
+      thresholdPercent: isOverdue ? 100 : 90,
+      isOverBudget: isOverdue,
+      severity: isOverdue ? 'over' : 'reminder',
+      title: isOverdue
+        ? `Overdue ${bill.kind}: ${bill.name}`
+        : daysUntil === 0
+          ? `Due today: ${bill.name}`
+          : `Upcoming ${bill.kind}: ${bill.name}`,
+      message: isOverdue
+        ? `${bill.name} (Rs. ${formatAmount(bill.amount)}) was due on ${bill.dueDate}. Recording it when paid keeps your tracking accurate.`
+        : daysUntil === 0
+          ? `${bill.name} (Rs. ${formatAmount(bill.amount)}) is due today (${bill.dueDate}).`
+          : `${bill.name} (Rs. ${formatAmount(bill.amount)}) is due in ${daysUntil} day${daysUntil === 1 ? '' : 's'} (${bill.dueDate}).`,
+      budgetAmount: Number(bill.amount) || 0,
+      spentAmount: 0,
+      remainingAmount: Number(bill.amount) || 0,
+      percentageUsed: isOverdue ? 100 : 0,
+      isRead: false,
+      readAt: null,
+      isDismissed: false,
+      dismissedAt: null,
+    });
+  }
+
+  // 2. Savings Goal target-date reminders
+  for (const goal of goals) {
+    const target = Number(goal.targetAmount) || 0;
+    const saved = Number(goal.savedAmount) || 0;
+    if (!goal.targetDate || saved >= target) continue;
+
+    const targetKey = getColomboDateKey(goal.targetDate);
+    if (!targetKey) continue;
+
+    const daysUntil = computeDaysBetweenKeys(todayKey, targetKey);
+    if (daysUntil < 0 || daysUntil > Math.max(7, defaultReminderDays)) continue;
+
+    const remaining = Math.max(0, Math.round((target - saved) * 100) / 100);
+    const pct = target > 0 ? Math.round((saved / target) * 1000) / 10 : 0;
+    const reminderKey = `goal_due:${String(goal._id)}:${targetKey}`;
+    activeExpectedKeys.add(reminderKey);
+
+    desiredReminders.push({
+      user: userId,
+      type: 'goal_reminder',
+      budget: null,
+      goal: goal._id,
+      bill: null,
+      reminderKey,
+      budgetPeriod: null,
+      budgetScope: null,
+      budgetCategory: goal.category || 'Savings',
+      periodKey: `goal_due:${targetKey}`,
+      periodLabel: targetKey,
+      thresholdKey: '75',
+      thresholdPercent: 75,
+      isOverBudget: false,
+      severity: 'info',
+      title: `Goal target date approaching: ${goal.name}`,
+      message:
+        daysUntil === 0
+          ? `Your target date for "${goal.name}" is today! You are at ${pct}% with Rs. ${formatAmount(remaining)} left.`
+          : `Your target date for "${goal.name}" is in ${daysUntil} day${daysUntil === 1 ? '' : 's'} (${targetKey}). You have saved ${pct}% so far—keep going!`,
+      budgetAmount: target,
+      spentAmount: saved,
+      remainingAmount: remaining,
+      percentageUsed: pct,
+      isRead: false,
+      readAt: null,
+      isDismissed: false,
+      dismissedAt: null,
+    });
+  }
+
+  // Clean up reminders whose bill was paid/deleted or goal completed
+  const staleIds = existingReminders
+    .filter((n) => !activeExpectedKeys.has(n.reminderKey))
+    .map((n) => n._id);
+
+  if (staleIds.length > 0) {
+    await Notification.deleteMany({
+      user: userId,
+      _id: { $in: staleIds },
+    });
+  }
+
+  const existingKeys = new Set(existingReminders.map((n) => n.reminderKey));
+  let createdCount = 0;
+
+  for (const reminder of desiredReminders) {
+    if (existingKeys.has(reminder.reminderKey)) continue;
+
+    try {
+      await Notification.create(reminder);
+      createdCount += 1;
+    } catch (error) {
+      if (error?.code !== 11000) {
+        throw error;
+      }
+    }
+  }
+
+  return { createdCount, removedCount: staleIds.length };
+};

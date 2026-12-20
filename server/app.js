@@ -13,6 +13,7 @@ import netWorthRoutes from './routes/netWorthRoutes.js';
 import debtRoutes from './routes/debtRoutes.js';
 import financialIntelligenceRoutes from './routes/financialIntelligenceRoutes.js';
 import aiAssistantRoutes from './routes/aiAssistantRoutes.js';
+import preferenceRoutes from './routes/preferenceRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 
@@ -95,6 +96,7 @@ app.use('/api/net-worth', netWorthRoutes);
 app.use('/api/debts', debtRoutes);
 app.use('/api/financial-intelligence', financialIntelligenceRoutes);
 app.use('/api/ai', aiAssistantRoutes);
+app.use('/api/preferences', preferenceRoutes);
 
 // Health / Test Route
 app.get('/', (req, res) => {
