@@ -2,9 +2,9 @@ import DebtAccount from '../models/DebtAccount.js';
 import Transaction from '../models/Transaction.js';
 import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
 import {
-  addDaysToDateKey,
   dateKeyToTransactionDate,
   getColomboTodayKey,
+  getOccurrenceDateKey,
 } from '../utils/recurringDateUtils.js';
 import {
   isPlainObject,
@@ -109,7 +109,7 @@ export const calculateDebtPayoffProjection = (
   return {
     isPayable: true,
     monthsToPayoff: months,
-    estimatedPayoffDate: addDaysToDateKey(todayKey, Math.ceil(months * 30.4375)),
+    estimatedPayoffDate: getOccurrenceDateKey(todayKey, 'monthly', months),
     totalInterest,
     totalPaid,
     warning: null,

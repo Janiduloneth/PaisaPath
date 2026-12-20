@@ -73,20 +73,15 @@ export const queryAiAssistant = async (req, res) => {
       ...context,
     });
 
-    const hasExternalKey = Boolean(
-      process.env.AI_API_KEY && process.env.AI_API_KEY.trim()
-    );
-
     return res.status(200).json({
       success: true,
       data: {
         question: parsedQuestion.value,
         ...result,
-        providerMode: hasExternalKey
-          ? 'grounded_hybrid_ready'
-          : 'grounded_local_engine',
+        providerMode: 'deterministic_local_engine',
+        externalLlmActive: false,
         safetyDisclosure:
-          'Answers are computed strictly from your authenticated PaisaPath data and are for informational purposes only.',
+          'Answers are computed deterministically on the PaisaPath server strictly from your authenticated records (no external LLM calls) and are for informational purposes only.',
       },
     });
   } catch (error) {
@@ -122,9 +117,10 @@ export const getAiInsights = async (req, res) => {
         recommendations,
         spendingPatterns,
         dismissedCount: dismissedIds.length,
-        aiConfigurationNote: process.env.AI_API_KEY
-          ? 'Server-side AI key detected; financial calculations remain grounded in verified database records.'
-          : 'Running in verified deterministic server-side mode (no external AI API key required; optional AI_API_KEY documented in server/.env.example).',
+        providerMode: 'deterministic_local_engine',
+        externalLlmActive: false,
+        aiConfigurationNote:
+          'Running in verified deterministic on-server mode: all insights, recommendations, and pattern checks are computed strictly from your authenticated MongoDB records with zero external LLM calls.',
       },
     });
   } catch (error) {

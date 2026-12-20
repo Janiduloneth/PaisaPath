@@ -209,25 +209,27 @@ export const computeFinancialIntelligence = ({
   const plainBudgets = budgets.map(toPlain);
   let withinLimitCount = 0;
   if (plainBudgets.length > 0) {
-    const monthlyRange = getBudgetPeriodRange('monthly');
-    const weeklyRange = getBudgetPeriodRange('weekly');
+    const monthlyRange = getBudgetPeriodRange('monthly', todayKey);
+    const weeklyRange = getBudgetPeriodRange('weekly', todayKey);
 
     for (const b of plainBudgets) {
       const range = b.period === 'weekly' ? weeklyRange : monthlyRange;
-      const spent = plainTx.reduce((sum, tx) => {
-        if (tx.type !== 'expense' || !isDateInBudgetRange(tx.date, range)) {
-          return sum;
-        }
-        if (
-          b.scope === 'category' &&
-          (tx.category || '').trim().toLowerCase() !==
-            (b.category || '').trim().toLowerCase()
-        ) {
-          return sum;
-        }
-        return sum + (Number(tx.amount) || 0);
-      }, 0);
-      if (spent <= Number(b.amount || 0)) withinLimitCount += 1;
+      const spent = roundCurrency(
+        plainTx.reduce((sum, tx) => {
+          if (tx.type !== 'expense' || !isDateInBudgetRange(tx.date, range)) {
+            return sum;
+          }
+          if (
+            b.scope === 'category' &&
+            (tx.category || '').trim().toLowerCase() !==
+              (b.category || '').trim().toLowerCase()
+          ) {
+            return sum;
+          }
+          return sum + (Number(tx.amount) || 0);
+        }, 0)
+      );
+      if (spent <= roundCurrency(Number(b.amount || 0))) withinLimitCount += 1;
     }
   }
   const budgetScore =
@@ -243,15 +245,20 @@ export const computeFinancialIntelligence = ({
     (b) => b.status !== 'paid' && b.dueDate < todayKey
   ).length;
   const activeDebts = debts.map(toPlain).filter((d) => d.status === 'active');
-  const monthlyDebtObligation = activeDebts.reduce(
-    (sum, d) => sum + (Number(d.minimumPayment) || 0),
-    0
+  const monthlyDebtObligation = roundCurrency(
+    activeDebts.reduce((sum, d) => sum + (Number(d.minimumPayment) || 0), 0)
   );
-  const dtiRatio = avgIncome > 0 ? (monthlyDebtObligation / avgIncome) * 100 : 0;
+  const hasUnbackedDebt = avgIncome <= 0 && monthlyDebtObligation > 0;
+  const dtiRatio =
+    avgIncome > 0
+      ? (monthlyDebtObligation / avgIncome) * 100
+      : hasUnbackedDebt
+        ? 100
+        : 0;
   let readinessScore = hasSufficientData ? 25 : 0;
   if (hasSufficientData) {
     readinessScore -= Math.min(12, overdueBillsCount * 6);
-    if (dtiRatio > 40) readinessScore -= 13;
+    if (hasUnbackedDebt || dtiRatio > 40) readinessScore -= 13;
     else if (dtiRatio > 25) readinessScore -= 7;
     else if (dtiRatio > 15) readinessScore -= 3;
     readinessScore = Math.max(0, readinessScore);
@@ -314,8 +321,9 @@ export const computeFinancialIntelligence = ({
         label: 'Bills & Debt Readiness',
         score: readinessScore,
         maxScore: 25,
-        explanation:
-          overdueBillsCount > 0
+        explanation: hasUnbackedDebt
+          ? `${overdueBillsCount > 0 ? `${overdueBillsCount} overdue bill(s) detected; ` : ''}active monthly debt obligations exist with no recorded recent income.`
+          : overdueBillsCount > 0
             ? `${overdueBillsCount} overdue bill(s) detected; monthly minimum debt obligations are ${roundPercent(dtiRatio)}% of recent income.`
             : `No overdue bills; monthly minimum debt obligations are ${roundPercent(dtiRatio)}% of recent income.`,
       },
@@ -342,9 +350,15 @@ export const computeFinancialIntelligence = ({
       .filter((r) => r.type === 'expense')
       .reduce((sum, r) => sum + estimateMonthlyAmount(r.amount, r.frequency), 0)
   );
+  // Exclude bills already linked to an active RecurringTransaction to prevent double-counting
+  const activeRecurringIds = new Set(activeRecurring.map((r) => String(r._id)));
   const billsMonthlyTotal = roundCurrency(
     plainBills
-      .filter((b) => b.billingFrequency !== 'one_time')
+      .filter(
+        (b) =>
+          b.billingFrequency !== 'one_time' &&
+          (!b.recurringRule || !activeRecurringIds.has(String(b.recurringRule)))
+      )
       .reduce(
         (sum, b) =>
           sum + estimateMonthlyBillingCost(b.amount, b.billingFrequency),

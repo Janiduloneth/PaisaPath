@@ -1,17 +1,10 @@
 import UserPreference, {
   DEFAULT_DASHBOARD_SECTIONS,
 } from '../models/UserPreference.js';
+import { SUPPORTED_CURRENCY_CODES } from '../utils/currencyUtils.js';
 import { isPlainObject, parseReminderDays } from '../utils/validation.js';
 
-const SUPPORTED_CURRENCIES = Object.freeze([
-  'LKR',
-  'USD',
-  'EUR',
-  'GBP',
-  'INR',
-  'AUD',
-  'SGD',
-]);
+const SUPPORTED_CURRENCIES = SUPPORTED_CURRENCY_CODES;
 
 const VALID_SECTION_IDS = new Set(DEFAULT_DASHBOARD_SECTIONS.map((s) => s.id));
 

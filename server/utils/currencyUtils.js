@@ -33,12 +33,18 @@ export const parseCurrencyCode = (value, { defaultCode = 'LKR' } = {}) => {
 export const getCurrencyDecimals = (code = 'LKR') =>
   CURRENCY_METADATA[code]?.decimals ?? 2;
 
+export const MAX_EXCHANGE_RATE = 1_000_000;
+export const MIN_EXCHANGE_RATE = 0.000001;
+
 export const roundForCurrency = (amount, code = 'LKR') => {
   const num = Number(amount);
   if (!Number.isFinite(num)) return 0;
   const decimals = getCurrencyDecimals(code);
   const factor = Math.pow(10, decimals);
-  return Math.round(num * factor) / factor;
+  const rounded =
+    Math.sign(num) *
+    (Math.round((Math.abs(num) + Number.EPSILON) * factor) / factor);
+  return Object.is(rounded, -0) ? 0 : rounded;
 };
 
 export const convertWithExplicitRate = (
@@ -56,9 +62,13 @@ export const convertWithExplicitRate = (
   }
 
   const rate = Number(exchangeRate);
-  if (!Number.isFinite(rate) || rate <= 0) {
+  if (
+    !Number.isFinite(rate) ||
+    rate < MIN_EXCHANGE_RATE ||
+    rate > MAX_EXCHANGE_RATE
+  ) {
     return {
-      error: `Provide a valid positive exchange rate to convert ${fromCurrency} to ${toCurrency}.`,
+      error: `Provide a valid exchange rate between ${MIN_EXCHANGE_RATE} and ${MAX_EXCHANGE_RATE.toLocaleString('en-US')} to convert ${fromCurrency} to ${toCurrency}.`,
     };
   }
 

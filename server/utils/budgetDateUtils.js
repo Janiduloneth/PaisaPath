@@ -21,12 +21,24 @@ const parseDateKeyParts = (dateKey) => {
   };
 };
 
+const isValidCalendarParts = ({ year, month, day }) => {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+};
+
 // Convert a Date or ISO/date-only value into a YYYY-MM-DD key in Asia/Colombo
 export const getColomboDateKey = (value, timeZone = DEFAULT_TIME_ZONE) => {
   if (!value) return '';
 
   if (typeof value === 'string' && DATE_KEY_PATTERN.test(value.trim())) {
-    return value.trim();
+    const trimmed = value.trim();
+    const parts = parseDateKeyParts(trimmed);
+    return parts && isValidCalendarParts(parts) ? trimmed : '';
   }
 
   const date = value instanceof Date ? value : new Date(value);

@@ -17,6 +17,8 @@ const formatRs = (amount) =>
     maximumFractionDigits: 2,
   })}`;
 
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // Analyze spending patterns & unusual changes only when statistically supported
 export const analyzeSpendingPatterns = (transactions = [], todayKey = getColomboTodayKey()) => {
   const expenses = transactions
@@ -33,34 +35,44 @@ export const analyzeSpendingPatterns = (transactions = [], todayKey = getColombo
     };
   }
 
-  // Group expenses by category to check for unusual individual outlays
+  // Group expenses case-insensitively by category to check for unusual individual outlays
   const byCategory = new Map();
   for (const tx of expenses) {
-    const cat = (tx.category || 'Other').trim() || 'Other';
-    if (!byCategory.has(cat)) byCategory.set(cat, []);
-    byCategory.get(cat).push(tx);
+    const label = (tx.category || 'Other').trim() || 'Other';
+    const key = label.toLowerCase();
+    if (!byCategory.has(key)) byCategory.set(key, { label, list: [] });
+    byCategory.get(key).list.push(tx);
   }
 
   const unusualTransactions = [];
-  for (const [category, list] of byCategory.entries()) {
+  for (const { label: category, list } of byCategory.values()) {
     if (list.length < 3) continue; // Do not claim certainty from <3 data points
-    const mean = list.reduce((s, t) => s + Number(t.amount), 0) / list.length;
-    const variance =
+    const total = list.reduce((s, t) => s + Number(t.amount), 0);
+    const mean = total / list.length;
+    const sampleVariance =
       list.reduce((s, t) => s + Math.pow(Number(t.amount) - mean, 2), 0) /
-      list.length;
-    const stdDev = Math.sqrt(variance);
+      (list.length - 1);
+    const sampleStdDev = Math.sqrt(sampleVariance);
 
     for (const tx of list) {
       const amount = Number(tx.amount);
-      if (amount >= mean * 1.75 && (stdDev === 0 || amount >= mean + 1.5 * stdDev)) {
+      const otherMean = (total - amount) / (list.length - 1);
+      const isOutlier =
+        list.length === 3
+          ? otherMean > 0 && amount >= otherMean * 2.0
+          : amount >= mean * 1.75 &&
+            (sampleStdDev === 0 || amount >= mean + 1.25 * sampleStdDev);
+
+      if (isOutlier) {
+        const baseline = list.length === 3 ? otherMean : mean;
         unusualTransactions.push({
           transactionId: tx._id,
           name: tx.name,
           category,
           amount: roundCurrency(amount),
-          categoryAverage: roundCurrency(mean),
+          categoryAverage: roundCurrency(baseline),
           date: getColomboDateKey(tx.date),
-          explanation: `${tx.name} (${formatRs(amount)}) is ${roundPercent(((amount - mean) / mean) * 100)}% above your average ${category} expense (${formatRs(mean)}) across ${list.length} recorded transactions.`,
+          explanation: `${tx.name} (${formatRs(amount)}) is ${roundPercent(((amount - baseline) / baseline) * 100)}% above your typical ${category} expense (${formatRs(baseline)}) across ${list.length} recorded transactions.`,
         });
       }
     }
@@ -126,7 +138,7 @@ export const buildPersonalizedRecommendations = ({
   const dismissedSet = new Set(dismissedIds);
   const recommendations = [];
 
-  const monthlyRange = getBudgetPeriodRange('monthly');
+  const monthlyRange = getBudgetPeriodRange('monthly', todayKey);
   const plainTx = transactions.map(toPlain);
 
   // 1. Over-budget check
@@ -134,23 +146,25 @@ export const buildPersonalizedRecommendations = ({
   for (const budget of plainBudgets) {
     const range =
       budget.period === 'weekly'
-        ? getBudgetPeriodRange('weekly')
+        ? getBudgetPeriodRange('weekly', todayKey)
         : monthlyRange;
-    const spent = plainTx.reduce((sum, tx) => {
-      if (tx.type !== 'expense' || !isDateInBudgetRange(tx.date, range)) {
-        return sum;
-      }
-      if (
-        budget.scope === 'category' &&
-        (tx.category || '').trim().toLowerCase() !==
-          (budget.category || '').trim().toLowerCase()
-      ) {
-        return sum;
-      }
-      return sum + (Number(tx.amount) || 0);
-    }, 0);
+    const spent = roundCurrency(
+      plainTx.reduce((sum, tx) => {
+        if (tx.type !== 'expense' || !isDateInBudgetRange(tx.date, range)) {
+          return sum;
+        }
+        if (
+          budget.scope === 'category' &&
+          (tx.category || '').trim().toLowerCase() !==
+            (budget.category || '').trim().toLowerCase()
+        ) {
+          return sum;
+        }
+        return sum + (Number(tx.amount) || 0);
+      }, 0)
+    );
 
-    const limit = Number(budget.amount) || 0;
+    const limit = roundCurrency(Number(budget.amount) || 0);
     if (limit > 0 && spent > limit) {
       const label =
         budget.scope === 'overall' ? 'overall' : budget.category;
@@ -268,8 +282,8 @@ export const answerFinancialQuery = ({
   }
 
   const plainTx = transactions.map(toPlain);
-  const monthlyRange = getBudgetPeriodRange('monthly');
-  const weeklyRange = getBudgetPeriodRange('weekly');
+  const monthlyRange = getBudgetPeriodRange('monthly', todayKey);
+  const weeklyRange = getBudgetPeriodRange('weekly', todayKey);
   const useWeekly = /\b(this week|weekly|past week)\b/i.test(lower);
   const activeRange = useWeekly ? weeklyRange : monthlyRange;
   const periodDescriptor = useWeekly
@@ -291,19 +305,24 @@ export const answerFinancialQuery = ({
     periodSavings.reduce((s, t) => s + (Number(t.amount) || 0), 0)
   );
 
-  // Category breakdown for active period
+  // Case-insensitive category breakdown for active period
   const categoryTotals = new Map();
   for (const tx of periodExpenses) {
-    const cat = (tx.category || 'Other').trim() || 'Other';
-    categoryTotals.set(cat, roundCurrency((categoryTotals.get(cat) || 0) + Number(tx.amount)));
+    const label = (tx.category || 'Other').trim() || 'Other';
+    const key = label.toLowerCase();
+    const prev = categoryTotals.get(key);
+    categoryTotals.set(key, {
+      label: prev?.label || label,
+      total: roundCurrency((prev?.total || 0) + Number(tx.amount)),
+    });
   }
-  const sortedCategories = Array.from(categoryTotals.entries()).sort(
-    (a, b) => b[1] - a[1]
-  );
+  const sortedCategories = Array.from(categoryTotals.values())
+    .map((entry) => [entry.label, entry.total])
+    .sort((a, b) => b[1] - a[1]);
 
-  // Check if user asked about a specific category present in their data
+  // Word-boundary match so short categories like "Art" don't falsely match "party"
   const matchedCategory = sortedCategories.find(([cat]) =>
-    lower.includes(cat.toLowerCase())
+    new RegExp(`\\b${escapeRegex(cat)}\\b`, 'i').test(lower)
   );
 
   // 1. Highest / top spending category
