@@ -19,12 +19,13 @@ const transactionSchema = new mongoose.Schema(
     amount: {
       type: Number,
       required: true,
-      min: 0,
+      min: 0.01,
     },
 
     category: {
       type: String,
       required: true,
+      trim: true,
     },
 
     type: {
@@ -64,6 +65,7 @@ const transactionSchema = new mongoose.Schema(
 
     currency: {
       type: String,
+      enum: ['LKR', 'USD', 'EUR', 'GBP', 'INR', 'AUD', 'SGD', 'JPY'],
       default: 'LKR',
       uppercase: true,
       trim: true,
@@ -72,11 +74,13 @@ const transactionSchema = new mongoose.Schema(
     originalAmount: {
       type: Number,
       default: null,
+      min: 0.01,
     },
 
     exchangeRateToBase: {
       type: Number,
       default: 1,
+      min: 0.000001,
     },
   },
   {
@@ -87,14 +91,16 @@ const transactionSchema = new mongoose.Schema(
 // Query optimization indexes for per-user dashboards, budgets, and reports
 transactionSchema.index({ user: 1, date: -1 });
 transactionSchema.index({ user: 1, type: 1, date: -1 });
+transactionSchema.index({ user: 1, account: 1 });
 
 // Prevent duplicate auto-generated transactions for the same user, recurring rule, and Asia/Colombo date
+// Note: MongoDB partialFilterExpression does not allow $ne: null; use $type: 'objectId'
 transactionSchema.index(
   { user: 1, recurringRule: 1, occurrenceKey: 1 },
   {
     unique: true,
     partialFilterExpression: {
-      recurringRule: { $exists: true, $ne: null },
+      recurringRule: { $type: 'objectId' },
       occurrenceKey: { $type: 'string', $gt: '' },
     },
   }

@@ -257,6 +257,37 @@ export const updateHolding = async (req, res) => {
       updateFields.name = parsed.value;
     }
 
+    if (hasOwn(req.body, 'symbol')) {
+      const parsed = parseOptionalString(req.body.symbol, 'Ticker/Symbol', {
+        maxLength: 24,
+        defaultValue: '',
+      });
+      if (parsed.error) return res.status(400).json({ success: false, message: parsed.error });
+      updateFields.symbol = parsed.value.toUpperCase();
+    }
+
+    if (hasOwn(req.body, 'assetClass')) {
+      const normalized =
+        typeof req.body.assetClass === 'string'
+          ? req.body.assetClass.trim().toLowerCase()
+          : '';
+      if (!ASSET_CLASSES.includes(normalized)) {
+        return res.status(400).json({
+          success: false,
+          message: `Asset class must be one of: ${ASSET_CLASSES.join(', ')}.`,
+        });
+      }
+      updateFields.assetClass = normalized;
+    }
+
+    if (hasOwn(req.body, 'currency')) {
+      const parsedCurrency = parseCurrencyCode(req.body.currency);
+      if (parsedCurrency.error) {
+        return res.status(400).json({ success: false, message: parsedCurrency.error });
+      }
+      updateFields.currency = parsedCurrency.value;
+    }
+
     if (hasOwn(req.body, 'quantity')) {
       const parsed = parsePositiveAmount(req.body.quantity, 'Quantity');
       if (parsed.error) return res.status(400).json({ success: false, message: parsed.error });

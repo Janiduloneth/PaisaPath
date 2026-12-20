@@ -173,11 +173,12 @@ const notificationSchema = new mongoose.Schema(
 );
 
 // Prevent duplicate budget alerts for the same user, budget, period, and threshold
+// Note: MongoDB partialFilterExpression requires $type: 'objectId' (never $ne: null)
 notificationSchema.index(
   { user: 1, budget: 1, periodKey: 1, thresholdKey: 1 },
   {
     unique: true,
-    partialFilterExpression: { budget: { $exists: true, $ne: null } },
+    partialFilterExpression: { budget: { $type: 'objectId' } },
   }
 );
 
@@ -188,7 +189,7 @@ notificationSchema.index(
     unique: true,
     partialFilterExpression: {
       type: 'goal_milestone',
-      goal: { $exists: true, $ne: null },
+      goal: { $type: 'objectId' },
     },
   }
 );

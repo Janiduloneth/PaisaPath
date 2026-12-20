@@ -306,6 +306,18 @@ export const updateNetWorthItem = async (req, res) => {
       updateFields.valuationType = normalized;
     }
 
+    if (hasOwn(req.body, 'lastValuedDate')) {
+      const parsedDate = parseDateKeyString(
+        req.body.lastValuedDate,
+        'Last valued date',
+        { allowNull: false }
+      );
+      if (parsedDate.error) {
+        return res.status(400).json({ success: false, message: parsedDate.error });
+      }
+      updateFields.lastValuedDate = parsedDate.value;
+    }
+
     if (hasOwn(req.body, 'notes')) {
       const parsed = parseOptionalString(req.body.notes, 'Notes', {
         maxLength: 500,

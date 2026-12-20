@@ -1,5 +1,7 @@
 
+import mongoose from 'mongoose';
 import SavingsGoal from '../models/SavingsGoal.js';
+import SavingsPlan from '../models/SavingsPlan.js';
 import { syncGoalMilestonesForUser } from '../services/goalMilestoneService.js';
 import {
   isPlainObject,
@@ -466,6 +468,20 @@ export const deleteSavingsGoal = async (req, res) => {
         success: false,
         message: 'Savings goal not found.',
       });
+    }
+
+    const canCleanupPlans =
+      mongoose.connection.readyState === 1 ||
+      Object.prototype.hasOwnProperty.call(SavingsPlan, 'updateMany');
+    if (canCleanupPlans) {
+      try {
+        await SavingsPlan.updateMany(
+          { user: req.user._id, goal: goal._id, status: { $in: ['active', 'paused'] } },
+          { $set: { status: 'cancelled', nextContributionDate: null } }
+        );
+      } catch (planCleanupError) {
+        console.error('GOAL PLAN CLEANUP ERROR:', planCleanupError.message);
+      }
     }
 
     try {

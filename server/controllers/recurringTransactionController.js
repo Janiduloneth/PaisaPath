@@ -1,4 +1,6 @@
+import mongoose from 'mongoose';
 import RecurringTransaction from '../models/RecurringTransaction.js';
+import BillSubscription from '../models/BillSubscription.js';
 import { processDueRecurringTransactions } from '../services/recurringTransactionService.js';
 import {
   estimateMonthlyAmount,
@@ -721,6 +723,20 @@ export const deleteRecurringTransaction = async (req, res) => {
         success: false,
         message: 'Recurring transaction not found.',
       });
+    }
+
+    const canUnlinkBills =
+      mongoose.connection.readyState === 1 ||
+      Object.prototype.hasOwnProperty.call(BillSubscription, 'updateMany');
+    if (canUnlinkBills) {
+      try {
+        await BillSubscription.updateMany(
+          { user: req.user._id, recurringRule: deleted._id },
+          { $set: { recurringRule: null } }
+        );
+      } catch (unlinkError) {
+        console.error('RECURRING BILL UNLINK ERROR:', unlinkError.message);
+      }
     }
 
     return res.status(200).json({

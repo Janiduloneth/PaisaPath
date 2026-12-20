@@ -44,6 +44,7 @@ const userPreferenceSchema = new mongoose.Schema(
 
     preferredCurrency: {
       type: String,
+      enum: ['LKR', 'USD', 'EUR', 'GBP', 'INR', 'AUD', 'SGD', 'JPY'],
       default: 'LKR',
       uppercase: true,
       trim: true,

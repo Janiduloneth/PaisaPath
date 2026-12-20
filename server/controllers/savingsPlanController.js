@@ -353,6 +353,9 @@ export const updateSavingsPlan = async (req, res) => {
         updateFields.status = 'completed';
       } else {
         updateFields.nextContributionDate = nextDate;
+        if (existing.status === 'completed') {
+          updateFields.status = 'active';
+        }
       }
     }
 
@@ -361,6 +364,13 @@ export const updateSavingsPlan = async (req, res) => {
       { $set: updateFields },
       { new: true, runValidators: true }
     );
+
+    if (!updated) {
+      return res.status(404).json({
+        success: false,
+        message: 'Savings plan not found.',
+      });
+    }
 
     const goal = await SavingsGoal.findOne({
       _id: updated.goal,
@@ -464,15 +474,25 @@ export const resumeSavingsPlan = async (req, res) => {
     }
 
     const todayKey = getColomboTodayKey();
-    const candidate = findFirstOccurrenceOnOrAfter(
-      existing.startDate,
-      existing.frequency,
-      todayKey
-    );
+    let candidateDateKey = null;
+    if (existing.lastContributedDate && existing.lastContributedDate >= todayKey) {
+      candidateDateKey = getNextOccurrenceAfter(
+        existing.startDate,
+        existing.frequency,
+        existing.lastContributedDate
+      );
+    } else {
+      const candidate = findFirstOccurrenceOnOrAfter(
+        existing.startDate,
+        existing.frequency,
+        todayKey
+      );
+      candidateDateKey = candidate?.dateKey || null;
+    }
 
     const nextDate =
-      candidate && (!existing.endDate || candidate.dateKey <= existing.endDate)
-        ? candidate.dateKey
+      candidateDateKey && (!existing.endDate || candidateDateKey <= existing.endDate)
+        ? candidateDateKey
         : null;
 
     const updated = await SavingsPlan.findOneAndUpdate(

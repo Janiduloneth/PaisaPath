@@ -315,6 +315,13 @@ export const transferBetweenAccounts = async (req, res) => {
     }
 
     const debitAmount = roundForCurrency(parsedAmount.value, fromAcc.currency);
+    if (debitAmount < 0.01) {
+      return res.status(400).json({
+        success: false,
+        message: 'Transfer amount is too small after currency rounding.',
+      });
+    }
+
     const conversion = convertWithExplicitRate(
       debitAmount,
       fromAcc.currency,
@@ -323,6 +330,13 @@ export const transferBetweenAccounts = async (req, res) => {
     );
     if (conversion.error) {
       return res.status(400).json({ success: false, message: conversion.error });
+    }
+    if (conversion.convertedAmount < 0.01) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Converted transfer amount rounds below the minimum transferable unit for the destination currency.',
+      });
     }
 
     const updatedFrom = await Account.findOneAndUpdate(
@@ -337,41 +351,70 @@ export const transferBetweenAccounts = async (req, res) => {
       },
       { new: true }
     );
+    if (!updatedFrom) {
+      return res.status(404).json({
+        success: false,
+        message: 'Source account no longer exists.',
+      });
+    }
 
-    const updatedTo = await Account.findOneAndUpdate(
-      { _id: toAcc._id, user: req.user._id },
-      {
-        $set: {
-          balance: roundForCurrency(
-            Number(toAcc.balance) + conversion.convertedAmount,
-            toAcc.currency
-          ),
+    let updatedTo = null;
+    try {
+      updatedTo = await Account.findOneAndUpdate(
+        { _id: toAcc._id, user: req.user._id },
+        {
+          $set: {
+            balance: roundForCurrency(
+              Number(toAcc.balance) + conversion.convertedAmount,
+              toAcc.currency
+            ),
+          },
         },
-      },
-      { new: true }
-    );
+        { new: true }
+      );
+      if (!updatedTo) {
+        throw new Error('Destination account no longer exists.');
+      }
 
-    const transfer = await AccountTransfer.create({
-      user: req.user._id,
-      fromAccount: fromAcc._id,
-      toAccount: toAcc._id,
-      amount: debitAmount,
-      fromCurrency: fromAcc.currency,
-      convertedAmount: conversion.convertedAmount,
-      toCurrency: toAcc.currency,
-      exchangeRate: conversion.exchangeRate,
-      isConvertedEstimate: conversion.isConvertedEstimate,
-      transferDate: parsedDate.value,
-      notes: parsedNotes.value,
-    });
+      const transfer = await AccountTransfer.create({
+        user: req.user._id,
+        fromAccount: fromAcc._id,
+        toAccount: toAcc._id,
+        amount: debitAmount,
+        fromCurrency: fromAcc.currency,
+        convertedAmount: conversion.convertedAmount,
+        toCurrency: toAcc.currency,
+        exchangeRate: conversion.exchangeRate,
+        isConvertedEstimate: conversion.isConvertedEstimate,
+        transferDate: parsedDate.value,
+        notes: parsedNotes.value,
+      });
 
-    return res.status(201).json({
-      success: true,
-      message:
-        'Transfer recorded cleanly between accounts (excluded from income/expense totals to prevent double-counting).',
-      data: transfer,
-      accounts: { from: updatedFrom, to: updatedTo },
-    });
+      return res.status(201).json({
+        success: true,
+        message:
+          'Transfer recorded cleanly between accounts (excluded from income/expense totals to prevent double-counting).',
+        data: transfer,
+        accounts: { from: updatedFrom, to: updatedTo },
+      });
+    } catch (transferError) {
+      // Compensating rollback if destination update or transfer ledger write failed
+      try {
+        await Account.findOneAndUpdate(
+          { _id: fromAcc._id, user: req.user._id },
+          { $set: { balance: Number(fromAcc.balance) } }
+        );
+        if (updatedTo) {
+          await Account.findOneAndUpdate(
+            { _id: toAcc._id, user: req.user._id },
+            { $set: { balance: Number(toAcc.balance) } }
+          );
+        }
+      } catch (rollbackError) {
+        console.error('ACCOUNT TRANSFER ROLLBACK ERROR:', rollbackError.message);
+      }
+      throw transferError;
+    }
   } catch (error) {
     console.error('ACCOUNT TRANSFER ERROR:', error.message);
     return res.status(500).json({

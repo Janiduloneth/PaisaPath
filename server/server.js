@@ -71,8 +71,13 @@ const gracefulShutdown = (signal) => {
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
-connectDB().then(() => {
-  httpServer = app.listen(PORT, () => {
-    console.log(`PaisaPath Server running on port ${PORT}`);
+connectDB()
+  .then(() => {
+    httpServer = app.listen(PORT, () => {
+      console.log(`PaisaPath Server running on port ${PORT}`);
+    });
+  })
+  .catch((error) => {
+    console.error('Fatal startup error:', error?.message || 'Unknown error');
+    process.exit(1);
   });
-});

@@ -30,6 +30,7 @@ const accountTransferSchema = new mongoose.Schema(
 
     fromCurrency: {
       type: String,
+      enum: ['LKR', 'USD', 'EUR', 'GBP', 'INR', 'AUD', 'SGD', 'JPY'],
       required: true,
       uppercase: true,
     },
@@ -42,6 +43,7 @@ const accountTransferSchema = new mongoose.Schema(
 
     toCurrency: {
       type: String,
+      enum: ['LKR', 'USD', 'EUR', 'GBP', 'INR', 'AUD', 'SGD', 'JPY'],
       required: true,
       uppercase: true,
     },
@@ -50,6 +52,7 @@ const accountTransferSchema = new mongoose.Schema(
       type: Number,
       required: true,
       default: 1,
+      min: 0.000001,
     },
 
     isConvertedEstimate: {
@@ -75,6 +78,8 @@ const accountTransferSchema = new mongoose.Schema(
 );
 
 accountTransferSchema.index({ user: 1, transferDate: -1 });
+accountTransferSchema.index({ user: 1, fromAccount: 1 });
+accountTransferSchema.index({ user: 1, toAccount: 1 });
 
 const AccountTransfer = mongoose.model(
   'AccountTransfer',

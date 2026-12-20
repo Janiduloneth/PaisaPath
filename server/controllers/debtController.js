@@ -454,6 +454,21 @@ export const updateDebtAccount = async (req, res) => {
       updateFields.extraPayment = parsed.value;
     }
 
+    if (hasOwn(req.body, 'dueDayOfMonth')) {
+      if (req.body.dueDayOfMonth === null || req.body.dueDayOfMonth === '') {
+        updateFields.dueDayOfMonth = null;
+      } else {
+        const day = Number(req.body.dueDayOfMonth);
+        if (!Number.isInteger(day) || day < 1 || day > 31) {
+          return res.status(400).json({
+            success: false,
+            message: 'Due day of month must be an integer between 1 and 31.',
+          });
+        }
+        updateFields.dueDayOfMonth = day;
+      }
+    }
+
     if (hasOwn(req.body, 'notes')) {
       const parsed = parseOptionalString(req.body.notes, 'Notes', {
         maxLength: 500,

@@ -36,11 +36,13 @@ const savingsGoalSchema = new mongoose.Schema(
     category: {
       type: String,
       default: 'Other',
+      trim: true,
     },
 
     description: {
       type: String,
       default: '',
+      trim: true,
     },
 
     // Optional Phase 7 long-term planning metadata (backward-compatible)

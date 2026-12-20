@@ -84,6 +84,7 @@ const savingsPlanSchema = new mongoose.Schema(
 );
 
 savingsPlanSchema.index({ user: 1, status: 1, nextContributionDate: 1 });
+savingsPlanSchema.index({ user: 1, goal: 1 });
 
 const SavingsPlan = mongoose.model('SavingsPlan', savingsPlanSchema);
 
