@@ -55,9 +55,21 @@ describe('Authentication & JWT Protected Route Access', () => {
           dupErr.code = 11000;
           throw dupErr;
         }
-        const created = { _id: new mongoose.Types.ObjectId(), ...doc };
+        const created = {
+          _id: new mongoose.Types.ObjectId(),
+          tokenVersion: 0,
+          ...doc,
+        };
         users.push(created);
         return created;
+      },
+      async findByIdAndUpdate(id, update) {
+        const idx = users.findIndex((u) => String(u._id) === String(id));
+        if (idx === -1) return null;
+        if (update?.$set) {
+          users[idx] = { ...users[idx], ...update.$set };
+        }
+        return users[idx];
       },
     });
 
@@ -84,6 +96,8 @@ describe('Authentication & JWT Protected Route Access', () => {
       { name: 'Alice', email: 'bad-email', password: 'Password123!' },
       { name: 'Alice', email: 'alice@example.com', password: 'short' },
       { name: 'Alice', email: 'alice@example.com', password: '        ' },
+      { name: 'Alice', email: 'alice@example.com', password: '12345678' },
+      { name: 'Alice', email: 'alice@example.com', password: 'onlyletters' },
     ]) {
       registerRateLimiter.reset();
       const res = await invokeApp(app, {
@@ -256,5 +270,94 @@ describe('Authentication & JWT Protected Route Access', () => {
     });
     assert.equal(misconfigured.status, 500);
     assert.equal(misconfigured.body.success, false);
+  });
+
+  it('supports password change and logout-all session revocation via tokenVersion and returns 503 on transient DB failure', async () => {
+    const reg = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/register',
+      body: {
+        name: 'Dana',
+        email: 'dana@example.com',
+        password: 'InitialPass123!',
+      },
+    });
+    assert.equal(reg.status, 201);
+    const oldToken = reg.body.token;
+
+    // Change password with wrong current password -> 401
+    const badChange = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/change-password',
+      headers: { Authorization: `Bearer ${oldToken}` },
+      body: {
+        currentPassword: 'WrongPass123!',
+        newPassword: 'UpdatedPass456!',
+      },
+    });
+    assert.equal(badChange.status, 401);
+
+    // Valid password change -> 200 with fresh token; old token is revoked
+    const okChange = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/change-password',
+      headers: { Authorization: `Bearer ${oldToken}` },
+      body: {
+        currentPassword: 'InitialPass123!',
+        newPassword: 'UpdatedPass456!',
+      },
+    });
+    assert.equal(okChange.status, 200);
+    assert.ok(okChange.body.token);
+    assert.notEqual(okChange.body.token, oldToken);
+
+    const revokedAttempt = await invokeApp(app, {
+      url: '/api/transactions',
+      headers: { Authorization: `Bearer ${oldToken}` },
+    });
+    assert.equal(revokedAttempt.status, 401);
+    assert.match(revokedAttempt.body.message, /revoked/i);
+
+    // Fresh token works
+    const freshAttempt = await invokeApp(app, {
+      url: '/api/transactions',
+      headers: { Authorization: `Bearer ${okChange.body.token}` },
+    });
+    assert.equal(freshAttempt.status, 200);
+
+    // Logout all devices invalidates the fresh token too
+    const logoutAll = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/logout-all',
+      headers: { Authorization: `Bearer ${okChange.body.token}` },
+    });
+    assert.equal(logoutAll.status, 200);
+
+    const afterLogoutAll = await invokeApp(app, {
+      url: '/api/transactions',
+      headers: { Authorization: `Bearer ${okChange.body.token}` },
+    });
+    assert.equal(afterLogoutAll.status, 401);
+
+    // Transient DB error during auth lookup -> 503 (not 401)
+    const restoreDbErr = stubProperties(User, {
+      findById() {
+        return {
+          select: async () => {
+            throw new Error('Transient MongoDB network blip');
+          },
+        };
+      },
+    });
+    try {
+      const dbDown = await invokeApp(app, {
+        url: '/api/transactions',
+        headers: { Authorization: `Bearer ${okChange.body.token}` },
+      });
+      assert.equal(dbDown.status, 503);
+      assert.equal(dbDown.body.success, false);
+    } finally {
+      restoreDbErr();
+    }
   });
 });

@@ -33,9 +33,18 @@ const protect = async (req, res, next) => {
     }
 
     // Verify JWT Token (explicitly pin HS256 to prevent algorithm confusion)
-    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
-      algorithms: ['HS256'],
-    });
+    let decoded;
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET, {
+        algorithms: ['HS256'],
+      });
+    } catch (jwtError) {
+      console.error('Authentication error:', jwtError.message);
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid or expired token.',
+      });
+    }
 
     if (!decoded || typeof decoded !== 'object' || !isValidObjectId(decoded.id)) {
       return res.status(401).json({
@@ -45,12 +54,35 @@ const protect = async (req, res, next) => {
     }
 
     // Find Logged-in User (explicitly exclude password hash as defense-in-depth)
-    const user = await User.findById(decoded.id).select('-password');
+    let user;
+    try {
+      user = await User.findById(decoded.id).select('-password');
+    } catch (dbError) {
+      console.error('Authentication database error:', dbError.message);
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication service is temporarily unavailable. Please try again.',
+      });
+    }
 
     if (!user) {
       return res.status(401).json({
         success: false,
         message: 'User not found. Please login again.',
+      });
+    }
+
+    // Enforce server-side session revocation via tokenVersion
+    const currentVersion = Number(user.tokenVersion) || 0;
+    const tokenVersionClaim =
+      decoded.tv === undefined ? 0 : Number(decoded.tv);
+    if (
+      !Number.isInteger(tokenVersionClaim) ||
+      tokenVersionClaim !== currentVersion
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: 'Session has been revoked. Please login again.',
       });
     }
 
@@ -61,9 +93,9 @@ const protect = async (req, res, next) => {
   } catch (error) {
     console.error('Authentication error:', error.message);
 
-    return res.status(401).json({
+    return res.status(500).json({
       success: false,
-      message: 'Invalid or expired token.',
+      message: 'Authentication check failed.',
     });
   }
 };

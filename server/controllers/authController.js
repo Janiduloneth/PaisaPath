@@ -9,14 +9,19 @@ import {
   parseRequiredString,
 } from '../utils/validation.js';
 
-// Generate JWT Token
-const generateToken = (id) => {
+// Pre-computed dummy bcrypt hash (cost 12) for constant-time login mitigation
+// when an email does not exist, preventing user-enumeration timing side-channels.
+const DUMMY_PASSWORD_HASH =
+  '$2b$12$C6UzMDM.H6dfI/f/IKcEeO9mX8P2hL7Q4W9eV1K3sN5tB2rJ6aY0e';
+
+// Generate JWT Token with tokenVersion for server-side session revocation
+const generateToken = (id, tokenVersion = 0) => {
   if (!process.env.JWT_SECRET) {
     throw new Error('JWT_SECRET is not configured.');
   }
 
   return jwt.sign(
-    { id: String(id) },
+    { id: String(id), tv: Number(tokenVersion) || 0 },
     process.env.JWT_SECRET,
     { algorithm: 'HS256', expiresIn: '7d' }
   );
@@ -97,7 +102,7 @@ export const registerUser = async (req, res) => {
     return res.status(201).json({
       success: true,
       message: 'Account created successfully.',
-      token: generateToken(user._id),
+      token: generateToken(user._id, user.tokenVersion || 0),
       user: {
         id: user._id,
         name: user.name,
@@ -167,8 +172,14 @@ export const loginUser = async (req, res) => {
       email: parsedEmail.value,
     }).select('+password');
 
-    // Check password
-    if (!user || !(await bcrypt.compare(parsedPassword.value, user.password))) {
+    // Constant-time password check even when user does not exist
+    const hashToCompare = user?.password || DUMMY_PASSWORD_HASH;
+    const isPasswordValid = await bcrypt.compare(
+      parsedPassword.value,
+      hashToCompare
+    );
+
+    if (!user || !isPasswordValid) {
       return res.status(401).json({
         success: false,
         message: 'Invalid email or password.',
@@ -179,7 +190,7 @@ export const loginUser = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: 'Login successful.',
-      token: generateToken(user._id),
+      token: generateToken(user._id, user.tokenVersion || 0),
       user: {
         id: user._id,
         name: user.name,
@@ -192,6 +203,122 @@ export const loginUser = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Login failed.',
+    });
+  }
+};
+
+// Change Password (authenticated) — revokes all older tokens and returns a fresh token
+export const changePassword = async (req, res) => {
+  try {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid request body.',
+      });
+    }
+
+    const { currentPassword, newPassword } = req.body;
+
+    const parsedCurrent = parsePassword(currentPassword, {
+      isRegistration: false,
+    });
+    if (parsedCurrent.error) {
+      return res.status(400).json({
+        success: false,
+        message: 'Current password is required.',
+      });
+    }
+
+    const parsedNew = parsePassword(newPassword, { isRegistration: true });
+    if (parsedNew.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedNew.error,
+      });
+    }
+
+    if (parsedCurrent.value === parsedNew.value) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be different from your current password.',
+      });
+    }
+
+    const user = await User.findById(req.user._id).select('+password');
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: 'User not found. Please login again.',
+      });
+    }
+
+    const matchesCurrent = await bcrypt.compare(
+      parsedCurrent.value,
+      user.password
+    );
+    if (!matchesCurrent) {
+      return res.status(401).json({
+        success: false,
+        message: 'Current password is incorrect.',
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(parsedNew.value, 12);
+    const nextTokenVersion = (Number(user.tokenVersion) || 0) + 1;
+
+    await User.findByIdAndUpdate(
+      user._id,
+      {
+        $set: {
+          password: hashedPassword,
+          tokenVersion: nextTokenVersion,
+          passwordChangedAt: new Date(),
+        },
+      },
+      { new: true, runValidators: true }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Password updated successfully. All other sessions have been signed out.',
+      token: generateToken(user._id, nextTokenVersion),
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+      },
+    });
+  } catch (error) {
+    console.error('Change password error:', error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to update password.',
+    });
+  }
+};
+
+// Logout All Devices (authenticated) — increments tokenVersion to invalidate all issued JWTs
+export const logoutAllSessions = async (req, res) => {
+  try {
+    const nextTokenVersion = (Number(req.user?.tokenVersion) || 0) + 1;
+
+    await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: { tokenVersion: nextTokenVersion } },
+      { new: true }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Signed out of all devices successfully.',
+    });
+  } catch (error) {
+    console.error('Logout all sessions error:', error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to sign out of all devices.',
     });
   }
 };

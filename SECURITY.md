@@ -1,0 +1,56 @@
+# PaisaPath Security Architecture & Credential Rotation Guide
+
+This document describes PaisaPath's implemented security controls, incident response requirements for previously exposed credentials, and password-recovery readiness.
+
+---
+
+## 1. Security Incident Review & Mandatory Credential Rotation
+
+During earlier local development troubleshooting, the project's local `MONGO_URI` (MongoDB Atlas database credentials) and `JWT_SECRET` were treated as potentially exposed in developer logs/history. **Both credentials MUST be rotated before deploying to production or onboarding real users.**
+
+> Never print, share, commit, or paste secret values into Git, chat logs, screenshots, or `client/` `VITE_*` variables.
+
+### A. Rotate MongoDB Atlas Database Password (`MONGO_URI`)
+1. Sign in to **MongoDB Atlas** → your project → **Security → Database Access**.
+2. Create a **new least-privilege database user** (or edit the existing app user):
+   - Role: **`readWrite`** scoped **only** to the `paisapath` database (do **not** assign `atlasAdmin` or cluster-wide roles).
+   - Generate a new high-entropy random password (32+ alphanumeric characters — avoid URL-reserved symbols like `@`, `:`, `/`, `?`, `#`, `%` unless percent-encoded).
+3. Update `MONGO_URI` in your local `server/.env` (untracked) and in your production host's encrypted secret manager to use the new credentials.
+4. Restart the backend and verify `GET /api/health/ready` returns `200` (`ready: true`, `database: "connected"`).
+5. Return to **MongoDB Atlas → Database Access** and **delete** the old compromised database user (or confirm the old password is no longer accepted).
+6. In **MongoDB Atlas → Network Access**, confirm **no** `0.0.0.0/0` entry exists and remove any expired temporary developer IP entries once production static egress IP(s) are allowlisted.
+
+### B. Rotate JWT Signing Secret (`JWT_SECRET`)
+1. Generate a fresh 48-byte (96-hex-char) cryptographically random secret locally:
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+   ```
+2. Replace `JWT_SECRET` in local `server/.env` and your production secret manager.
+3. Restart the backend service.
+4. **Expected impact:** All previously issued JWT tokens are immediately invalidated; users simply sign in again to obtain freshly signed tokens.
+
+---
+
+## 2. Implemented Security Controls
+
+| Control | Implementation |
+| --- | --- |
+| **JWT Signing & Verification** | HS256-pinned signing (`expiresIn: '7d'`) and verification (`algorithms: ['HS256']`) in `server/controllers/authController.js` and `server/middleware/authMiddleware.js`. Production boot fails fast if `JWT_SECRET` is missing or `< 32` characters (`server/server.js`). |
+| **Server-Side Session Revocation** | `User.tokenVersion` claim (`tv`) validated on every protected request. `POST /api/auth/change-password` and `POST /api/auth/logout-all` atomically increment `tokenVersion`, immediately revoking all prior sessions across devices. |
+| **Password Hashing & Policy** | `bcryptjs` with cost factor `12`. Registration and password changes enforce `8–72` bytes with at least one letter and one number (`server/utils/validation.js`). Login runs a constant-time dummy `bcrypt.compare` when an email does not exist to mitigate user-enumeration timing side-channels. |
+| **Transient DB Fault Isolation** | `server/middleware/authMiddleware.js` separates JWT errors (`401`) from MongoDB lookup errors (`503`) so transient database hiccups do not spuriously log users out. |
+| **Per-User Data Isolation** | Every non-auth, non-health API router enforces `protect`. All queries scope records strictly by `{ user: req.user._id }` with explicit field allowlists (blocking mass assignment and cross-user IDOR). |
+| **Input Validation & NoSQL Injection Defense** | Strict plain-object body checks (`isPlainObject`), type-checked parsers (`parseRequiredString`, `parseEmail`, `parsePositiveAmount`, `parseDateKeyString`, `isValidObjectId`) reject MongoDB operator objects (`$ne`, `$gt`, etc.) across all routes. |
+| **CORS Allowlist** | Environment-driven `CLIENT_URL` allowlist (`server/app.js`). Strips wildcards (`*`), fails closed (`[]`) in `NODE_ENV=production` when unset, and rejects unauthorized origins with `403` JSON (`CORS_NOT_ALLOWED`). |
+| **Rate Limiting** | In-memory bounded rate limiters (`server/middleware/rateLimitMiddleware.js`): global `/api/*` (`300/15m` per IP), `/api/auth/login` (`10/15m`), `/api/auth/register` (`5/15m`), `/api/auth/change-password` (`10/15m` per user), and `/api/ai/*` (`60/15m` per user). Supports `TRUST_PROXY` hop counts `1–10`. *Move to Redis before running multiple backend replicas.* |
+| **Security Headers & No-Cache** | Disables `x-powered-by`; sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Resource-Policy: same-site`, `Content-Security-Policy`, production `Strict-Transport-Security`, and `Cache-Control: no-store` on `/api/*`. |
+| **Error & Secret Sanitization** | Centralized JSON error handler (`server/middleware/errorMiddleware.js`) and `sanitizeMongoMessage` (`server/config/db.js`) redact embedded MongoDB credentials before logging and never return stack traces or raw DB internals to clients. |
+| **File Upload Surface** | PaisaPath does not accept multipart file uploads; JSON request bodies are capped at `100kb` (`express.json({ limit: '100kb' })`). |
+| **Secret Leak Prevention** | Local `.githooks/pre-commit` + `scripts/check-staged-secrets.mjs` block `.env*` files, private keys, tokens, and MongoDB URIs with embedded credentials from entering Git history. |
+
+---
+
+## 3. Password Reset & Recovery Requirements (Pre-Launch Scope Note)
+
+- **Implemented:** Authenticated password changes (`POST /api/auth/change-password`) and full cross-device session revocation (`POST /api/auth/logout-all`).
+- **Not Yet Implemented (Requires External Email Infrastructure):** Self-service *"Forgot Password"* email reset requires an external transactional email provider (e.g., Resend, Postmark, AWS SES, or SMTP) with SPF/DKIM/DMARC configured on your production domain, hashed single-use short-TTL reset tokens (`15–30 min`), per-IP + per-email rate limiting, and non-enumerating responses. Do not mock or fake email delivery without a real configured provider.

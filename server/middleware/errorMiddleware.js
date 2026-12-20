@@ -18,10 +18,17 @@ export const errorHandler = (err, req, res, next) => {
     return next(err);
   }
 
-  if (err?.code === 'CORS_NOT_ALLOWED' || err?.status === 403) {
+  if (err?.code === 'CORS_NOT_ALLOWED') {
     return res.status(403).json({
       success: false,
       message: 'Origin not allowed by CORS policy.',
+    });
+  }
+
+  if (err?.status === 403) {
+    return res.status(403).json({
+      success: false,
+      message: 'Access denied.',
     });
   }
 

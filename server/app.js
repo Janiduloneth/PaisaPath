@@ -18,6 +18,7 @@ import preferenceRoutes from './routes/preferenceRoutes.js';
 import accountRoutes from './routes/accountRoutes.js';
 import investmentRoutes from './routes/investmentRoutes.js';
 import authRoutes from './routes/authRoutes.js';
+import { apiRateLimiter } from './middleware/rateLimitMiddleware.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 
 const DEFAULT_DEV_ORIGINS = [
@@ -109,6 +110,14 @@ app.use((req, res, next) => {
 // Middleware
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '100kb' }));
+
+// Prevent caching of sensitive financial API responses & apply global API rate limit
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
+app.use('/api', apiRateLimiter);
 
 // API Routes
 app.use('/api/auth', authRoutes);

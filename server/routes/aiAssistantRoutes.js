@@ -12,13 +12,15 @@ const router = express.Router();
 const aiQueryRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   maxRequests: 60,
-  message: 'Too many AI queries from this IP. Please try again in a few minutes.',
+  keyPrefix: 'ai-query',
+  keyGenerator: (req) => (req.user?._id ? `user:${req.user._id}` : null),
+  message: 'Too many AI queries. Please try again in a few minutes.',
 });
 
 router.use(protect);
 
 router.post('/query', aiQueryRateLimiter, queryAiAssistant);
-router.get('/insights', getAiInsights);
-router.post('/recommendations/:recId/dismiss', dismissAiRecommendation);
+router.get('/insights', aiQueryRateLimiter, getAiInsights);
+router.post('/recommendations/:recId/dismiss', aiQueryRateLimiter, dismissAiRecommendation);
 
 export default router;

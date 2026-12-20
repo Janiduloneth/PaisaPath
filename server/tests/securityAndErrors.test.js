@@ -179,6 +179,7 @@ describe('CORS Restrictions, Rate Limiting & Error Handling', () => {
 
     const notFound = await invokeApp(app, { url: '/api/does-not-exist' });
     assert.equal(notFound.status, 404);
+    assert.match(notFound.headers['cache-control'] || '', /no-store/i);
     assert.deepEqual(notFound.body, { success: false, message: 'Route not found.' });
 
     const badJson = await invokeApp(app, {
@@ -219,6 +220,13 @@ describe('CORS Restrictions, Rate Limiting & Error Handling', () => {
       assert.deepEqual(payload, { success: false, message: 'Internal server error.' });
       assert.match(logged.join('\n'), /\[REDACTED\]/);
       assert.doesNotMatch(logged.join('\n'), /test-only-pass/);
+
+      // Generic 403 error should not be misclassified as a CORS policy error
+      const generic403 = new Error('Forbidden resource');
+      generic403.status = 403;
+      errorHandler(generic403, {}, res, () => {});
+      assert.equal(statusCode, 403);
+      assert.deepEqual(payload, { success: false, message: 'Access denied.' });
     } finally {
       console.error = origError;
     }

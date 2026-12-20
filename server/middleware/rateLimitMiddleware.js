@@ -23,6 +23,8 @@ export const createRateLimiter = ({
   windowEnvVar = null,
   maxEnvVar = null,
   keyPrefix = 'rl',
+  keyGenerator = null,
+  skip = null,
   message = 'Too many requests. Please try again later.',
   maxEntries = DEFAULT_MAX_ENTRIES,
 } = {}) => {
@@ -46,6 +48,10 @@ export const createRateLimiter = ({
   }
 
   const middleware = (req, res, next) => {
+    if (typeof skip === 'function' && skip(req)) {
+      return next();
+    }
+
     const now = Date.now();
     const activeWindowMs = windowEnvVar
       ? parsePositiveInt(process.env[windowEnvVar], windowMs)
@@ -54,16 +60,30 @@ export const createRateLimiter = ({
       ? parsePositiveInt(process.env[maxEnvVar], maxRequests)
       : maxRequests;
 
-    const key = `${keyPrefix}:${getClientIp(req)}`;
+    const subject =
+      typeof keyGenerator === 'function'
+        ? String(keyGenerator(req) || getClientIp(req))
+        : getClientIp(req);
+    const key = `${keyPrefix}:${subject}`;
     let entry = store.get(key);
 
     if (!entry || entry.resetAt <= now) {
       if (store.size >= maxEntries) {
         pruneExpired(now);
         if (store.size >= maxEntries) {
-          const oldestKey = store.keys().next().value;
-          if (oldestKey !== undefined) {
-            store.delete(oldestKey);
+          // Prefer evicting an unblocked entry first to resist flood-based eviction of blocked keys
+          let keyToEvict = null;
+          for (const [k, existing] of store.entries()) {
+            if (existing.count <= activeMax) {
+              keyToEvict = k;
+              break;
+            }
+          }
+          if (keyToEvict === null) {
+            keyToEvict = store.keys().next().value;
+          }
+          if (keyToEvict !== undefined && keyToEvict !== null) {
+            store.delete(keyToEvict);
           }
         }
       }
@@ -121,4 +141,27 @@ export const registerRateLimiter = createRateLimiter({
   maxEnvVar: 'REGISTER_RATE_LIMIT_MAX',
   keyPrefix: 'auth-register',
   message: 'Too many registration attempts. Please try again later.',
+});
+
+export const passwordChangeRateLimiter = createRateLimiter({
+  windowMs: DEFAULT_WINDOW_MS,
+  maxRequests: 10,
+  windowEnvVar: 'AUTH_RATE_LIMIT_WINDOW_MS',
+  keyPrefix: 'auth-password-change',
+  keyGenerator: (req) => (req.user?._id ? `user:${req.user._id}` : null),
+  message: 'Too many password change attempts. Please try again later.',
+});
+
+export const apiRateLimiter = createRateLimiter({
+  windowMs: DEFAULT_WINDOW_MS,
+  maxRequests: 300,
+  windowEnvVar: 'API_RATE_LIMIT_WINDOW_MS',
+  maxEnvVar: 'API_RATE_LIMIT_MAX',
+  keyPrefix: 'api-global',
+  skip: (req) =>
+    req.path === '/health' ||
+    req.path === '/health/ready' ||
+    req.path === '/auth/login' ||
+    req.path === '/auth/register',
+  message: 'Too many API requests. Please slow down and try again shortly.',
 });

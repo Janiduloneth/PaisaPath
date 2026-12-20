@@ -645,6 +645,13 @@ export const markBillPaid = async (req, res) => {
       });
     }
 
+    if (req.body !== undefined && !isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid request body.',
+      });
+    }
+
     const recordTransaction = req.body?.recordTransaction !== false;
     const todayKey = getColomboTodayKey();
 

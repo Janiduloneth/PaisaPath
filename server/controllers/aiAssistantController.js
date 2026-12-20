@@ -137,6 +137,8 @@ export const getAiInsights = async (req, res) => {
   }
 };
 
+const MAX_DISMISSED_RECOMMENDATIONS = 200;
+
 // POST /api/ai/recommendations/:recId/dismiss
 export const dismissAiRecommendation = async (req, res) => {
   try {
@@ -157,7 +159,19 @@ export const dismissAiRecommendation = async (req, res) => {
       ? existing.dismissedRecommendationIds
       : [];
 
-    const updatedSet = Array.from(new Set([...currentList, parsedRecId.value]));
+    if (
+      !currentList.includes(parsedRecId.value) &&
+      currentList.length >= MAX_DISMISSED_RECOMMENDATIONS
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Maximum dismissed recommendation limit reached.',
+      });
+    }
+
+    const updatedSet = Array.from(
+      new Set([...currentList, parsedRecId.value])
+    ).slice(-MAX_DISMISSED_RECOMMENDATIONS);
 
     await UserPreference.findOneAndUpdate(
       { user: req.user._id },

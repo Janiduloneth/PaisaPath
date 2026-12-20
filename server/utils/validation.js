@@ -117,6 +117,12 @@ export const parsePassword = (value, { isRegistration = false } = {}) => {
     if (Buffer.byteLength(value, 'utf8') > 72) {
       return { error: 'Password must be at most 72 bytes.' };
     }
+
+    if (!/[A-Za-z]/.test(value) || !/\d/.test(value)) {
+      return {
+        error: 'Password must contain at least one letter and one number.',
+      };
+    }
   } else if (value.length > 128) {
     return { error: 'Invalid email or password.' };
   }

@@ -555,6 +555,13 @@ export const recordPlanContribution = async (req, res) => {
       });
     }
 
+    if (req.body !== undefined && !isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid request body.',
+      });
+    }
+
     const requestedAmount =
       req.body?.amount !== undefined
         ? parsePositiveAmount(req.body.amount, 'Contribution amount')

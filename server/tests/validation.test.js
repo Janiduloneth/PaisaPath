@@ -78,6 +78,8 @@ describe('Input Validation Utilities', () => {
     });
     assert.ok(parsePassword('short7', { isRegistration: true }).error);
     assert.ok(parsePassword('        ', { isRegistration: true }).error);
+    assert.ok(parsePassword('12345678', { isRegistration: true }).error);
+    assert.ok(parsePassword('onlyletters', { isRegistration: true }).error);
     assert.ok(parsePassword('a'.repeat(73), { isRegistration: true }).error);
     assert.ok(parsePassword(['12345678'], { isRegistration: true }).error);
 
