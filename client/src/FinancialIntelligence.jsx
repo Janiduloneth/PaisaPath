@@ -318,11 +318,13 @@ function FinancialIntelligence({
                     </p>
                   </div>
                   <span className="period-label">
-                    Current Balance: Rs. {formatAmount(cashFlow.currentBalance)}
+                    Informational Estimate · Current Balance:{' '}
+                    {cashFlow.currentBalance < 0 ? '-' : ''}Rs.{' '}
+                    {formatAmount(Math.abs(cashFlow.currentBalance))}
                   </span>
                 </div>
 
-                <div className="report-table-wrapper">
+                <div className="report-table-wrapper" tabIndex={0}>
                   <table className="report-table">
                     <thead>
                       <tr>
@@ -340,11 +342,15 @@ function FinancialIntelligence({
                           <td><strong>{row.label}</strong></td>
                           <td>Rs. {formatAmount(row.expectedIncome)}</td>
                           <td>Rs. {formatAmount(row.expectedExpenses)}</td>
-                          <td>Rs. {formatAmount(row.conservativeBalance)}</td>
-                          <td className="amount-income">
-                            Rs. {formatAmount(row.baselineBalance)}
+                          <td className={row.conservativeBalance < 0 ? 'amount-expense' : ''}>
+                            {row.conservativeBalance < 0 ? '-' : ''}Rs. {formatAmount(Math.abs(row.conservativeBalance))}
                           </td>
-                          <td>Rs. {formatAmount(row.bestCaseBalance)}</td>
+                          <td className={row.baselineBalance < 0 ? 'amount-expense' : 'amount-income'}>
+                            {row.baselineBalance < 0 ? '-' : ''}Rs. {formatAmount(Math.abs(row.baselineBalance))}
+                          </td>
+                          <td className={row.bestCaseBalance < 0 ? 'amount-expense' : ''}>
+                            {row.bestCaseBalance < 0 ? '-' : ''}Rs. {formatAmount(Math.abs(row.bestCaseBalance))}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -445,8 +451,14 @@ function FinancialIntelligence({
             <div className="budgets-summary-grid">
               <div className="budget-summary-card">
                 <span>Net Worth</span>
-                <h3>Rs. {formatAmount(nwSummary.netWorth)}</h3>
-                <p>Assets minus all liabilities & debts</p>
+                <h3 className={nwSummary.netWorth < 0 ? 'budget-value-over' : ''}>
+                  {nwSummary.netWorth < 0 ? '-' : ''}Rs. {formatAmount(Math.abs(nwSummary.netWorth))}
+                </h3>
+                <p>
+                  {nwSummary.hasEstimatedValues
+                    ? 'Includes manual estimates (clearly marked below)'
+                    : 'All recorded valuations verified'}
+                </p>
               </div>
               <div className="budget-summary-card">
                 <span>Total Assets</span>
@@ -461,7 +473,10 @@ function FinancialIntelligence({
                 <h3 className={nwSummary.totalLiabilities > 0 ? 'budget-value-over' : ''}>
                   Rs. {formatAmount(nwSummary.totalLiabilities)}
                 </h3>
-                <p>Manual liabilities + active debt accounts</p>
+                <p>
+                  Verified: Rs. {formatAmount(nwSummary.verifiedLiabilities ?? nwSummary.totalLiabilities)} · Est: Rs.{' '}
+                  {formatAmount(nwSummary.estimatedLiabilities ?? 0)}
+                </p>
               </div>
               <div className="budget-summary-card">
                 <span>Snapshots Recorded</span>

@@ -45,14 +45,19 @@ export const syncFinancialRemindersForUser = async (
     }
   }
 
-  const rawBills = await BillSubscription.find({ user: userId });
-  const bills = Array.isArray(rawBills) ? rawBills.map(toPlain) : [];
-
   const goalsAvailable = isDbConnected || SavingsGoal.find !== mongoose.Model.find;
-  const rawGoals = goalsAvailable ? await SavingsGoal.find({ user: userId }) : [];
-  const goals = Array.isArray(rawGoals) ? rawGoals.map(toPlain) : [];
 
-  const rawExisting = await Notification.find({ user: userId });
+  const [rawBills, rawGoals, rawExisting] = await Promise.all([
+    BillSubscription.find({ user: userId }),
+    goalsAvailable ? SavingsGoal.find({ user: userId }) : Promise.resolve([]),
+    Notification.find({
+      user: userId,
+      type: { $in: ['bill_reminder', 'goal_reminder'] },
+    }),
+  ]);
+
+  const bills = Array.isArray(rawBills) ? rawBills.map(toPlain) : [];
+  const goals = Array.isArray(rawGoals) ? rawGoals.map(toPlain) : [];
   const existingReminders = (Array.isArray(rawExisting) ? rawExisting.map(toPlain) : []).filter(
     (n) => n.type === 'bill_reminder' || n.type === 'goal_reminder'
   );

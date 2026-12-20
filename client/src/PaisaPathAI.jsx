@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { askPaisaPathAI, dismissAiRecommendation } from './api/api'
 import { formatDisplayDate } from './utils/dateUtils'
 
@@ -20,24 +20,34 @@ const SUGGESTED_PROMPTS = [
 function PaisaPathAI({
   insights = null,
   loading = false,
+  loadError = '',
   onRefreshInsights,
 }) {
   const [question, setQuestion] = useState('')
   const [asking, setAsking] = useState(false)
   const [askError, setAskError] = useState('')
+  const [dismissError, setDismissError] = useState('')
+  const [dismissingId, setDismissingId] = useState(null)
   const msgCounterRef = useRef(1)
+  const chatLogRef = useRef(null)
   const [messages, setMessages] = useState([
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'Hello! I am PaisaPath AI. Ask me anything about your recorded spending, budgets, bills, savings goals, debt, or net worth. Every answer is grounded strictly in your own account records.',
+      text: 'Hello! I am PaisaPath AI. Ask me about your recorded spending, budgets, bills, savings goals, debt, or net worth. Every answer is computed deterministically on the server strictly from your own account records.',
       uncertaintyNote:
-        'Informational guidance only—PaisaPath AI never invents data or executes financial transfers automatically.',
+        'Informational guidance only—no external LLM calls are made, and PaisaPath never invents data or moves money automatically.',
     },
   ])
 
   const recommendations = insights?.recommendations || []
   const patterns = insights?.spendingPatterns || null
+
+  useEffect(() => {
+    if (chatLogRef.current) {
+      chatLogRef.current.scrollTop = chatLogRef.current.scrollHeight
+    }
+  }, [messages, asking])
 
   const submitQuestion = async (promptText) => {
     const trimmed = String(promptText || '').trim()
@@ -65,7 +75,8 @@ function PaisaPathAI({
           id: aiMsgId,
           role: 'assistant',
           text: response.answer,
-          uncertaintyNote: response.uncertaintyNote,
+          uncertaintyNote:
+            response.uncertaintyNote || response.safetyDisclosure || '',
         },
       ])
     } catch (error) {
@@ -81,11 +92,15 @@ function PaisaPathAI({
   }
 
   const handleDismissRecommendation = async (recId) => {
+    setDismissError('')
     try {
+      setDismissingId(recId)
       await dismissAiRecommendation(recId)
       if (onRefreshInsights) await onRefreshInsights()
     } catch (error) {
-      alert(error.message || 'Failed to dismiss recommendation.')
+      setDismissError(error.message || 'Failed to dismiss recommendation.')
+    } finally {
+      setDismissingId(null)
     }
   }
 
@@ -95,12 +110,13 @@ function PaisaPathAI({
       <div className="panel budgets-main-panel">
         <div className="panel-heading">
           <div>
-            <h3>✦ PaisaPath AI Financial Assistant</h3>
+            <h2>✦ PaisaPath AI Financial Assistant</h2>
             <p>
-              Ask natural language questions grounded exclusively in your authenticated PaisaPath records.
+              {insights?.aiConfigurationNote ||
+                'Deterministic on-server financial queries grounded exclusively in your authenticated PaisaPath records (zero external LLM calls).'}
             </p>
           </div>
-          <span className="period-label">Grounded Server-Side AI</span>
+          <span className="period-label">Deterministic On-Server Engine</span>
         </div>
 
         <div className="ai-prompt-chips">
@@ -117,7 +133,7 @@ function PaisaPathAI({
           ))}
         </div>
 
-        <div className="ai-chat-log" aria-live="polite">
+        <div className="ai-chat-log" ref={chatLogRef} aria-live="polite">
           {messages.map((msg) => (
             <div
               key={msg.id}
@@ -128,9 +144,19 @@ function PaisaPathAI({
               {msg.uncertaintyNote && <small>{msg.uncertaintyNote}</small>}
             </div>
           ))}
+          {asking && (
+            <div className="ai-chat-bubble assistant" role="status">
+              <strong>✦ PaisaPath AI</strong>
+              <p>Analyzing your verified records...</p>
+            </div>
+          )}
         </div>
 
-        {askError && <p className="form-error">{askError}</p>}
+        {askError && (
+          <p className="form-error" role="alert">
+            {askError}
+          </p>
+        )}
 
         <form className="ai-chat-form" onSubmit={handleFormSubmit}>
           <input
@@ -143,7 +169,7 @@ function PaisaPathAI({
           />
           <button
             type="submit"
-            className="save-transaction-button"
+            className="save-transaction-button ai-submit-btn"
             disabled={asking || !question.trim()}
           >
             {asking ? 'Analyzing...' : 'Ask AI'}
@@ -155,32 +181,67 @@ function PaisaPathAI({
       <div className="panel budgets-main-panel">
         <div className="panel-heading">
           <div>
-            <h3>Personalized Recommendations</h3>
+            <h2>Personalized Recommendations</h2>
             <p>
-              Clear, explainable suggestions based on your real data—dismiss any item anytime.
+              Rule-based, explainable suggestions computed strictly from your recorded data (informational only—not licensed financial advice).
             </p>
           </div>
+          {onRefreshInsights && (
+            <button
+              type="button"
+              className="notification-action-btn"
+              onClick={onRefreshInsights}
+              disabled={loading}
+            >
+              {loading ? 'Refreshing...' : 'Refresh'}
+            </button>
+          )}
         </div>
 
-        {loading ? (
-          <p className="muted-text">Loading personalized recommendations...</p>
+        {dismissError && (
+          <p className="form-error" role="alert">
+            {dismissError}
+          </p>
+        )}
+
+        {loadError ? (
+          <div className="empty-state">
+            <p className="form-error" role="alert">
+              {loadError}
+            </p>
+            {onRefreshInsights && (
+              <button
+                type="button"
+                className="notification-action-btn"
+                onClick={onRefreshInsights}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        ) : loading ? (
+          <p className="muted-text" role="status">
+            Loading personalized recommendations...
+          </p>
         ) : recommendations.length === 0 ? (
-          <p className="muted-text">All current recommendations have been dismissed.</p>
+          <p className="muted-text">All current recommendations have been reviewed or dismissed.</p>
         ) : (
           <div className="budget-cards-grid">
             {recommendations.map((rec) => (
               <article className="budget-card" key={rec.id}>
                 <div className="budget-card-header">
                   <div>
-                    <h4>{rec.title}</h4>
+                    <h3>{rec.title}</h3>
                     <span className="budget-card-subtitle">{rec.category}</span>
                   </div>
                   <button
                     type="button"
                     className="notification-action-btn dismiss"
+                    aria-label={`Dismiss recommendation: ${rec.title}`}
+                    disabled={dismissingId === rec.id}
                     onClick={() => handleDismissRecommendation(rec.id)}
                   >
-                    Dismiss
+                    {dismissingId === rec.id ? 'Dismissing...' : 'Dismiss'}
                   </button>
                 </div>
                 <p className="notification-message">{rec.message}</p>
@@ -198,9 +259,10 @@ function PaisaPathAI({
         <div className="panel budgets-main-panel">
           <div className="panel-heading">
             <div>
-              <h3>Spending Pattern Analysis</h3>
+              <h2>Spending Pattern Analysis</h2>
               <p>{patterns.sufficiencyNote}</p>
             </div>
+            <span className="period-label">Statistical Estimate</span>
           </div>
 
           {!patterns.hasSufficientData ? (

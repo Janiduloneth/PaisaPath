@@ -1,8 +1,6 @@
 
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap');
-
 :root {
-  font-family: 'DM Sans', sans-serif;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
   color: #e9edf3;
   background: #101713;
   font-synthesis: none;
@@ -15,8 +13,21 @@
   --panel: #19221d;
   --border: #29372f;
   --text: #e9edf3;
-  --muted: #929f96;
+  --muted: #98a89d;
   --danger: #ff8585;
+}
+
+h1, h2, h3, h4, .brand-title {
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+}
+
+.balance-card h2,
+.summary-card h2,
+.budget-summary-card strong,
+.report-summary-card h3,
+.amount-income,
+.amount-expense {
+  font-variant-numeric: tabular-nums;
 }
 
 * {
@@ -45,7 +56,10 @@ button {
 
 .sidebar {
   width: 255px;
-  min-height: 100vh;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
   padding: 28px 19px;
   background: #151e18;
   border-right: 1px solid var(--border);
@@ -58,7 +72,7 @@ button {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 55px;
+  margin-bottom: 42px;
 }
 
 .brand-icon {
@@ -71,21 +85,38 @@ button {
   place-items: center;
   font-size: 25px;
   font-weight: 800;
+  flex-shrink: 0;
 }
 
-.brand h2 {
+.brand h2,
+.brand-title {
   font-size: 20px;
   font-weight: 800;
+  line-height: 1.2;
 }
 
 .brand span {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 1.4px;
 }
 
+.mobile-drawer-close {
+  display: none;
+  margin-left: auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 16px;
+  align-items: center;
+  justify-content: center;
+}
+
 .menu-label {
-  color: #78867c;
+  color: #95a79b;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 1.5px;
@@ -729,57 +760,28 @@ button {
 
 @media (max-width: 700px) {
   .sidebar {
-    width: 70px;
-    padding: 20px 9px;
-  }
-
-  .brand {
-    justify-content: center;
-  }
-
-  .brand > div:last-child,
-  .menu-label,
-  .nav-item:not(.active),
-  .nav-item.active {
-    font-size: 0;
-  }
-
-  .brand h2,
-  .brand span,
-  .upgrade-card,
-  .profile > div:not(.avatar):not(.profile-menu) {
-    display: none;
-  }
-
-  .nav-item {
-    justify-content: center;
-    padding: 13px 5px;
-  }
-
-  .nav-icon {
-    font-size: 20px;
-  }
-
-  .profile {
-    flex-direction: column;
-    justify-content: center;
-    gap: 6px;
-  }
-
-  .profile-more {
-    margin-left: 0;
-    padding: 4px 8px;
+    position: fixed;
+    top: 0;
+    left: -290px;
+    bottom: 0;
+    width: 268px;
+    height: 100vh;
+    z-index: 300;
+    padding: 24px 18px;
+    transition: left 0.22s ease;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
   }
 
   .profile-menu {
     left: 0;
     right: auto;
-    min-width: 200px;
+    min-width: 210px;
     max-width: calc(100vw - 24px);
   }
 
   .main-content {
-    padding: 22px 13px;
+    width: 100%;
+    padding: 20px 14px;
   }
 
   .topbar h1 {
@@ -893,21 +895,23 @@ button {
 }
 
 
-/* Add Transaction Button */
+/* Add Transaction Button — WCAG AA high-contrast PaisaPath mint */
 .add-transaction-button {
-  background: #16a36a;
-  color: white;
+  background: var(--green);
+  color: #0b2216;
   border: none;
   padding: 12px 20px;
+  min-height: 44px;
   border-radius: 10px;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
-  transition: 0.2s;
+  transition: background 0.2s ease, transform 0.15s ease;
 }
 
 .add-transaction-button:hover {
-  background: #128657;
+  background: #8adba0;
+  transform: translateY(-1px);
 }
 
 /* Transaction Form */
@@ -969,17 +973,25 @@ button {
 
 .save-transaction-button {
   margin-top: 22px;
-  padding: 13px 25px;
-  background: #16a36a;
-  color: white;
+  padding: 12px 24px;
+  min-height: 44px;
+  background: var(--green);
+  color: #0b2216;
   border: none;
-  border-radius: 9px;
-  font-weight: 600;
+  border-radius: 10px;
+  font-weight: 700;
   cursor: pointer;
+  transition: background 0.2s ease, transform 0.15s ease;
 }
 
 .save-transaction-button:hover {
-  background: #128657;
+  background: #8adba0;
+  transform: translateY(-1px);
+}
+
+.budget-form-actions .save-transaction-button,
+.ai-submit-btn {
+  margin-top: 0;
 }
 
 .save-transaction-button:disabled {
@@ -1325,7 +1337,7 @@ button {
 }
 
 .auth-form-group input::placeholder {
-  color: #758279;
+  color: #8fa195;
 }
 
 .auth-form-group input:focus {
@@ -1384,8 +1396,8 @@ button {
   margin-top: 28px;
   padding-top: 19px;
   border-top: 1px solid #29372f;
-  color: #758279;
-  font-size: 11px;
+  color: #92a398;
+  font-size: 12px;
 }
 
 .auth-error {
@@ -2147,9 +2159,16 @@ button {
   .sidebar,
   .topbar,
   .reports-controls,
-  .footer,
-  .reports-footer-note {
+  .footer {
     display: none !important;
+  }
+
+  .reports-footer-note {
+    display: block !important;
+    color: #374151 !important;
+    border-top: 1px solid #d1d5db;
+    padding-top: 8px;
+    margin-top: 12px;
   }
 
   .reports-page,
@@ -2218,24 +2237,24 @@ button {
 }
 
 .edit-transaction-button:hover {
-  background: #319b6b;
+  background: #1f7a52;
   color: #ffffff;
   transform: translateY(-1px);
-  box-shadow: 0 5px 15px rgba(49, 155, 107, 0.2);
+  box-shadow: 0 5px 15px rgba(31, 122, 82, 0.25);
 }
 
 /* Delete Button */
 .delete-transaction-button {
   background: rgba(239, 68, 68, 0.12);
-  color: #ff8585;
+  color: #ff9494;
   border: 1px solid #a94444;
 }
 
 .delete-transaction-button:hover {
-  background: #dc4444;
+  background: #b91c1c;
   color: #ffffff;
   transform: translateY(-1px);
-  box-shadow: 0 5px 15px rgba(220, 68, 68, 0.2);
+  box-shadow: 0 5px 15px rgba(185, 28, 28, 0.25);
 }
 
 @media (max-width: 640px) {
@@ -3452,52 +3471,42 @@ button {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    min-height: 44px;
   }
 
   .mobile-nav-backdrop {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.58);
+    background: rgba(0, 0, 0, 0.62);
     z-index: 290;
   }
 
   .sidebar.mobile-open {
-    position: fixed;
-    top: 0;
     left: 0;
-    bottom: 0;
-    width: 260px;
-    z-index: 300;
-    overflow-y: auto;
-    padding: 24px 18px;
   }
 
-  .sidebar.mobile-open .brand {
-    justify-content: flex-start;
-  }
-
-  .sidebar.mobile-open .brand > div:last-child,
-  .sidebar.mobile-open .brand h2,
-  .sidebar.mobile-open .brand span,
-  .sidebar.mobile-open .menu-label,
-  .sidebar.mobile-open .profile > div:not(.avatar):not(.profile-menu) {
-    display: block;
-    font-size: inherit;
+  .sidebar.mobile-open .mobile-drawer-close {
+    display: inline-flex;
   }
 
   .sidebar.mobile-open .nav-item,
   .sidebar.mobile-open .nav-item.active {
     justify-content: flex-start;
-    padding: 13px 14px;
+    padding: 12px 14px;
     font-size: 14px;
     min-height: 44px;
   }
+}
 
-  .sidebar.mobile-open .profile {
-    flex-direction: row;
-    justify-content: flex-start;
-  }
+.budget-filter-group {
+  flex-wrap: wrap;
+}
+
+.notification-action-btn,
+.budget-filter-tab,
+.ai-chip-btn {
+  min-height: 36px;
 }
 
 /* =========================================
@@ -3526,7 +3535,7 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--green) !important;
   outline-offset: 2px;
 }
 

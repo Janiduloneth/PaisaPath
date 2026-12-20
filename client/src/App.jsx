@@ -1,17 +1,19 @@
-import { useState, useEffect } from 'react'
+import { lazy, Suspense, useState, useEffect, useMemo } from 'react'
 import Auth from './Auth'
-import Budgets from './Budgets'
-import RecurringTransactions from './RecurringTransactions'
-import BillsSubscriptions from './BillsSubscriptions'
-import SavingsIntelligence from './SavingsIntelligence'
-import FinancialIntelligence from './FinancialIntelligence'
-import PaisaPathAI from './PaisaPathAI'
-import AdvancedFinance from './AdvancedFinance'
 import NotificationCenter from './NotificationCenter'
-import SpendingInsights from './SpendingInsights'
-import Reports from './Reports'
+
+const Budgets = lazy(() => import('./Budgets'))
+const RecurringTransactions = lazy(() => import('./RecurringTransactions'))
+const BillsSubscriptions = lazy(() => import('./BillsSubscriptions'))
+const SavingsIntelligence = lazy(() => import('./SavingsIntelligence'))
+const FinancialIntelligence = lazy(() => import('./FinancialIntelligence'))
+const PaisaPathAI = lazy(() => import('./PaisaPathAI'))
+const AdvancedFinance = lazy(() => import('./AdvancedFinance'))
+const SpendingInsights = lazy(() => import('./SpendingInsights'))
+const Reports = lazy(() => import('./Reports'))
 import {
   logout,
+  logoutAllDevices,
   getCurrentUser,
   getToken
 } from './api/api'
@@ -93,7 +95,6 @@ function App() {
     setSavingsGoals([])
     setBudgets([])
     setNotifications([])
-    setUnreadNotificationCount(0)
     setRecurringRules([])
     setRecurringSummary(null)
     setBills([])
@@ -118,6 +119,7 @@ function App() {
     setSavingsIntelLoading(false)
     setFinancialIntelLoading(false)
     setAiLoading(false)
+    setAdvancedLoading(false)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
@@ -198,6 +200,8 @@ function App() {
     savedAmount: '0',
     targetDate: '',
     category: 'Other',
+    priority: 'medium',
+    horizon: 'medium_term',
     description: '',
   })
 
@@ -232,7 +236,14 @@ function App() {
 
   // Budget Alerts / Notifications State
   const [notifications, setNotifications] = useState([])
-  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0)
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((item) => !item.isRead).length,
+    [notifications]
+  )
+  const budgetOnlyNotifications = useMemo(
+    () => notifications.filter((item) => item.type === 'budget_alert'),
+    [notifications]
+  )
   const [notificationsLoading, setNotificationsLoading] = useState(() =>
     Boolean(getToken() && getCurrentUser())
   )
@@ -282,53 +293,66 @@ function App() {
     Boolean(getToken() && getCurrentUser())
   )
 
-  // All-time totals
-  const totalIncome = transactions
-    .filter((item) => item.type === 'income')
-    .reduce((total, item) => total + Number(item.amount || 0), 0)
+  // Cent-safe memoized totals & monthly aggregations
+  const round2 = (value) => {
+    const num = Number(value) || 0
+    return Math.sign(num) * (Math.round((Math.abs(num) + Number.EPSILON) * 100) / 100)
+  }
 
-  const totalExpenses = transactions
-    .filter((item) => item.type === 'expense')
-    .reduce((total, item) => total + Number(item.amount || 0), 0)
-
-  const totalSavings = transactions
-    .filter((item) => item.type === 'saving')
-    .reduce((total, item) => total + Number(item.amount || 0), 0)
-
-  const totalBalance = totalIncome - totalExpenses - totalSavings
-
-  // Monthly figures (Asia/Colombo default via dateUtils)
   const currentMonthKey = getMonthKey(new Date())
 
-  const monthlyTransactions = transactions.filter(
-    (item) => getMonthKey(item.date) === currentMonthKey
-  )
+  const {
+    totalIncome,
+    totalExpenses,
+    totalBalance,
+    monthlyIncome,
+    monthlyExpenses,
+    spendingCategories,
+    maxCategorySpending,
+  } = useMemo(() => {
+    let inc = 0
+    let exp = 0
+    let sav = 0
+    let mInc = 0
+    let mExp = 0
+    const byCat = {}
 
-  const monthlyIncome = monthlyTransactions
-    .filter((item) => item.type === 'income')
-    .reduce((total, item) => total + Number(item.amount || 0), 0)
+    for (const item of transactions) {
+      const amt = Number(item.amount || 0)
+      const isThisMonth = getMonthKey(item.date) === currentMonthKey
+      if (item.type === 'income') {
+        inc += amt
+        if (isThisMonth) mInc += amt
+      } else if (item.type === 'expense') {
+        exp += amt
+        if (isThisMonth) {
+          mExp += amt
+          const category = item.category || 'Other'
+          byCat[category] = (byCat[category] || 0) + amt
+        }
+      } else if (item.type === 'saving') {
+        sav += amt
+      }
+    }
 
-  const monthlyExpenses = monthlyTransactions
-    .filter((item) => item.type === 'expense')
-    .reduce((total, item) => total + Number(item.amount || 0), 0)
+    const rInc = round2(inc)
+    const rExp = round2(exp)
+    const rSav = round2(sav)
+    const cats = Object.entries(byCat)
+      .map(([category, amount]) => ({ category, amount: round2(amount) }))
+      .sort((a, b) => b.amount - a.amount)
 
-  // Monthly spending by category
-  const spendingByCategory = monthlyTransactions
-    .filter((item) => item.type === 'expense')
-    .reduce((result, item) => {
-      const category = item.category || 'Other'
-      result[category] = (result[category] || 0) + Number(item.amount || 0)
-      return result
-    }, {})
-
-  const spendingCategories = Object.entries(spendingByCategory)
-    .map(([category, amount]) => ({ category, amount }))
-    .sort((a, b) => b.amount - a.amount)
-
-  const maxCategorySpending = Math.max(
-    ...spendingCategories.map((item) => item.amount),
-    1
-  )
+    return {
+      totalIncome: rInc,
+      totalExpenses: rExp,
+      totalSavings: rSav,
+      totalBalance: round2(rInc - rExp - rSav),
+      monthlyIncome: round2(mInc),
+      monthlyExpenses: round2(mExp),
+      spendingCategories: cats,
+      maxCategorySpending: Math.max(...cats.map((c) => c.amount), 1),
+    }
+  }, [transactions, currentMonthKey])
 
   const currentMonthLabel = formatMonthLabel(currentMonthKey)
 
@@ -365,7 +389,6 @@ function App() {
 
       if (data && data.success) {
         setApiStatus('Connected')
-        console.log('PaisaPath API Connected:', data)
       } else {
         setApiStatus('Disconnected')
       }
@@ -373,6 +396,19 @@ function App() {
 
     connectAPI()
   }, [])
+
+  // Keyboard Escape dismissal for mobile navigation drawer and profile menu
+  useEffect(() => {
+    if (!mobileNavOpen && !showProfileMenu) return
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setMobileNavOpen(false)
+        setShowProfileMenu(false)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [mobileNavOpen, showProfileMenu])
 
   // Handle Expired Authentication Session
 useEffect(() => {
@@ -476,7 +512,6 @@ useEffect(() => {
     try {
       const result = await refreshNotifications()
       setNotifications(result.notifications)
-      setUnreadNotificationCount(result.unreadCount)
     } catch (error) {
       setNotificationsLoadError(
         error.message || 'Failed to load notifications.'
@@ -586,13 +621,11 @@ useEffect(() => {
   const handleMarkNotificationRead = async (id, isRead = true) => {
     try {
       const updated = await markNotificationRead(id, isRead)
-      setNotifications((prev) => {
-        const next = prev.map((item) =>
+      setNotifications((prev) =>
+        prev.map((item) =>
           item._id === id ? { ...item, ...updated, isRead } : item
         )
-        setUnreadNotificationCount(next.filter((item) => !item.isRead).length)
-        return next
-      })
+      )
     } catch (error) {
       setNotificationsLoadError(
         error.message || 'Failed to update notification.'
@@ -604,7 +637,6 @@ useEffect(() => {
     try {
       await markAllNotificationsRead()
       setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })))
-      setUnreadNotificationCount(0)
     } catch (error) {
       setNotificationsLoadError(
         error.message || 'Failed to mark notifications as read.'
@@ -615,11 +647,7 @@ useEffect(() => {
   const handleDismissNotification = async (id) => {
     try {
       await dismissNotification(id)
-      setNotifications((prev) => {
-        const next = prev.filter((item) => item._id !== id)
-        setUnreadNotificationCount(next.filter((item) => !item.isRead).length)
-        return next
-      })
+      setNotifications((prev) => prev.filter((item) => item._id !== id))
     } catch (error) {
       setNotificationsLoadError(
         error.message || 'Failed to dismiss notification.'
@@ -631,7 +659,6 @@ useEffect(() => {
     try {
       await dismissAllNotifications()
       setNotifications([])
-      setUnreadNotificationCount(0)
     } catch (error) {
       setNotificationsLoadError(
         error.message || 'Failed to dismiss notifications.'
@@ -694,7 +721,6 @@ useEffect(() => {
 
         if (isActive) {
           setNotifications(result.notifications)
-          setUnreadNotificationCount(result.unreadCount)
         }
       } catch (error) {
         if (isActive) {
@@ -1092,6 +1118,8 @@ useEffect(() => {
         savedAmount: '0',
         targetDate: '',
         category: 'Other',
+        priority: 'medium',
+        horizon: 'medium_term',
         description: '',
       })
 
@@ -1116,6 +1144,8 @@ useEffect(() => {
         ? getDateKey(goal.targetDate)
         : '',
       category: goal.category || 'Other',
+      priority: goal.priority || 'medium',
+      horizon: goal.horizon || 'medium_term',
       description: goal.description || '',
     })
 
@@ -1292,7 +1322,7 @@ useEffect(() => {
     }
   }
 
-  // Start Editing Transaction
+  // Start Editing Transaction (navigates to Transactions if invoked from Overview)
   const handleEditTransaction = (transaction) => {
     setEditingId(transaction._id)
 
@@ -1305,6 +1335,7 @@ useEffect(() => {
       description: transaction.description || '',
     })
 
+    setActivePage('Transactions')
     setShowForm(true)
     setFormError('')
   }
@@ -1329,9 +1360,12 @@ useEffect(() => {
     }
   }
 
-  // Format Amount
+  // Format Amount (cent-safe, max 2 decimals)
   const formatAmount = (amount) =>
-    Number(amount || 0).toLocaleString('en-US')
+    Math.abs(round2(amount)).toLocaleString('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    })
 
   // Format Date
   const formatDate = (date) => formatDisplayDate(date) || '—'
@@ -1492,8 +1526,8 @@ useEffect(() => {
             <span className="balance-icon">◈</span>
           </div>
 
-          <h2>
-            Rs. {totalBalance.toLocaleString('en-US', {
+          <h2 className={totalBalance < 0 ? 'amount-expense' : ''}>
+            {totalBalance < 0 ? '-' : ''}Rs. {Math.abs(totalBalance).toLocaleString('en-US', {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2,
             })}
@@ -2015,8 +2049,9 @@ useEffect(() => {
               </div>
 
               <div className="form-group">
-                <label>Category</label>
+                <label htmlFor="goal-category">Category</label>
                 <select
+                  id="goal-category"
                   name="category"
                   value={goalFormData.category}
                   onChange={handleGoalFormChange}
@@ -2032,8 +2067,37 @@ useEffect(() => {
               </div>
 
               <div className="form-group">
-                <label>Description</label>
+                <label htmlFor="goal-priority">Priority</label>
+                <select
+                  id="goal-priority"
+                  name="priority"
+                  value={goalFormData.priority || 'medium'}
+                  onChange={handleGoalFormChange}
+                >
+                  <option value="high">High Priority</option>
+                  <option value="medium">Medium Priority</option>
+                  <option value="low">Low Priority</option>
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="goal-horizon">Planning Horizon</label>
+                <select
+                  id="goal-horizon"
+                  name="horizon"
+                  value={goalFormData.horizon || 'medium_term'}
+                  onChange={handleGoalFormChange}
+                >
+                  <option value="short_term">Short Term (&lt; 1 yr)</option>
+                  <option value="medium_term">Medium Term (1–3 yrs)</option>
+                  <option value="long_term">Long Term (3+ yrs)</option>
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="goal-description">Description</label>
                 <input
+                  id="goal-description"
                   type="text"
                   name="description"
                   placeholder="Optional description"
@@ -2214,14 +2278,26 @@ useEffect(() => {
         />
       )}
 
-      <aside className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}>
+      <aside
+        className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}
+        aria-label="Primary sidebar navigation"
+      >
         <div className="brand">
-          <div className="brand-icon">P</div>
+          <div className="brand-icon" aria-hidden="true">P</div>
 
           <div>
-            <h2>PaisaPath</h2>
+            <p className="brand-title">PaisaPath</p>
             <span>YOUR MONEY JOURNEY</span>
           </div>
+
+          <button
+            type="button"
+            className="mobile-drawer-close"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Close navigation menu"
+          >
+            ✕
+          </button>
         </div>
 
         <div className="menu-label">MENU</div>
@@ -2230,6 +2306,8 @@ useEffect(() => {
           {menu.map((item) => (
             <button
               key={item.name}
+              type="button"
+              aria-current={activePage === item.name ? 'page' : undefined}
               className={
                 activePage === item.name
                   ? 'nav-item active'
@@ -2240,7 +2318,7 @@ useEffect(() => {
                 setMobileNavOpen(false)
               }}
             >
-              <span className="nav-icon">{item.icon}</span>
+              <span className="nav-icon" aria-hidden="true">{item.icon}</span>
               {item.name}
             </button>
           ))}
@@ -2262,24 +2340,40 @@ useEffect(() => {
             </div>
 
             <button
-  type="button"
-  className="profile-more"
-  onClick={() => setShowProfileMenu(!showProfileMenu)}
-  aria-label="Open profile menu"
->
-  •••
-</button>
+              type="button"
+              className="profile-more"
+              onClick={() => setShowProfileMenu(!showProfileMenu)}
+              aria-label="Open profile menu"
+              aria-expanded={showProfileMenu}
+              aria-haspopup="menu"
+            >
+              •••
+            </button>
 
-          {showProfileMenu && (
-  <div className="profile-menu">
-    <p>Signed in as</p>
-    <span>{userEmail}</span>
+            {showProfileMenu && (
+              <div className="profile-menu" role="menu">
+                <p>Signed in as</p>
+                <span>{userEmail}</span>
 
-    <button type="button" onClick={handleLogout}>
-      Logout
-    </button>
-  </div>
-)}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={async () => {
+                    try {
+                      await logoutAllDevices()
+                    } finally {
+                      resetSessionState()
+                    }
+                  }}
+                >
+                  Sign Out All Devices
+                </button>
+
+                <button type="button" role="menuitem" onClick={handleLogout}>
+                  Logout
+                </button>
+              </div>
+            )}
         </div>
         </div>
       </aside>
@@ -2338,6 +2432,7 @@ useEffect(() => {
             />
 
             <button
+              type="button"
               className="logout-button"
               onClick={handleLogout}
             >
@@ -2346,6 +2441,13 @@ useEffect(() => {
           </div>
         </header>
 
+        <Suspense
+          fallback={
+            <div className="panel" role="status">
+              <p className="muted-text">Loading {activePage}...</p>
+            </div>
+          }
+        >
         {activePage === 'Overview' && renderOverview()}
 
 {activePage === 'Transactions' && renderTransactions()}
@@ -2375,7 +2477,7 @@ useEffect(() => {
   <Budgets
     budgets={budgets}
     transactions={transactions}
-    notifications={notifications}
+    notifications={budgetOnlyNotifications}
     loading={budgetsLoading}
     loadError={budgetsLoadError}
     onRefreshBudgets={refreshBudgets}
@@ -2419,7 +2521,11 @@ useEffect(() => {
 )}
 
 {activePage === 'Reports' && (
-  <Reports transactions={transactions} />
+  <Reports
+    transactions={transactions}
+    loading={loading}
+    loadError={transactionLoadError}
+  />
 )}
 
 {![
@@ -2435,6 +2541,7 @@ useEffect(() => {
   'Spending Insights',
   'Reports'
 ].includes(activePage) && renderOtherPage()}
+        </Suspense>
 
         <footer className="footer">
           <span>© 2026 PaisaPath. Your money, your journey.</span>

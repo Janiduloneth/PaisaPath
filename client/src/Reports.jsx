@@ -9,13 +9,23 @@ import {
   compareDatesDesc,
 } from './utils/dateUtils'
 
+const round2 = (value) => {
+  const num = Number(value) || 0
+  return Math.sign(num) * (Math.round((Math.abs(num) + Number.EPSILON) * 100) / 100)
+}
+
 const formatAmount = (amount) =>
-  Number(amount || 0).toLocaleString('en-LK', {
+  Math.abs(round2(amount)).toLocaleString('en-LK', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })
 
-function Reports({ transactions = [] }) {
+const formatSignedRs = (amount) => {
+  const rounded = round2(amount)
+  return `${rounded < 0 ? '-' : ''}Rs. ${formatAmount(rounded)}`
+}
+
+function Reports({ transactions = [], loading = false, loadError = '' }) {
   const today = new Date()
 
   const [reportType, setReportType] = useState('monthly')
@@ -78,14 +88,18 @@ const [endDate, setEndDate] = useState('')
     })
 
     const categoryList = Object.entries(categories)
-      .map(([name, amount]) => ({ name, amount }))
+      .map(([name, amount]) => ({ name, amount: round2(amount) }))
       .sort((a, b) => b.amount - a.amount)
+
+    totals.income = round2(totals.income)
+    totals.expenses = round2(totals.expenses)
+    totals.savings = round2(totals.savings)
 
     return {
       transactions: filteredTransactions,
       totals,
       categories: categoryList,
-      balance: totals.income - totals.expenses - totals.savings,
+      balance: round2(totals.income - totals.expenses - totals.savings),
       count: filteredTransactions.length,
     }
   }, [transactions, reportType, selectedMonth, selectedYear, startDate, endDate])
@@ -115,10 +129,12 @@ const [endDate, setEndDate] = useState('')
         : Boolean(startDate && endDate && startDate <= endDate)
 
   const escapeCSV = (value) => {
+    const str = String(value ?? '')
+    // Neutralize CSV formula injection even when preceded by leading spaces or newlines
     const raw =
-      typeof value === 'string' && /^[=+\-@\t\r]/.test(value)
-        ? `'${value}`
-        : String(value ?? '')
+      typeof value === 'string' && /^[\s\r\n]*[=+\-@\t\r]/.test(str)
+        ? `'${str}`
+        : str
 
     return `"${raw.replace(/"/g, '""')}"`
   }
@@ -133,17 +149,19 @@ const [endDate, setEndDate] = useState('')
     const rows = [
       ['PaisaPath Financial Report'],
       ['Report Period', reportTitle],
+      ['Currency', 'LKR (Rs.)'],
+      ['Timezone', 'Asia/Colombo (UTC+05:30)'],
       [],
       ['Financial Summary'],
-      ['Total Income', report.totals.income],
-      ['Total Expenses', report.totals.expenses],
-      ['Total Savings', report.totals.savings],
-      ['Period Net Balance', report.balance],
+      ['Total Income', report.totals.income.toFixed(2)],
+      ['Total Expenses', report.totals.expenses.toFixed(2)],
+      ['Total Savings', report.totals.savings.toFixed(2)],
+      ['Period Net Balance', report.balance.toFixed(2)],
       ['Transaction Count', report.count],
       [],
       ['Spending by Category'],
       ['Category', 'Amount'],
-      ...report.categories.map((item) => [item.name, item.amount]),
+      ...report.categories.map((item) => [item.name, item.amount.toFixed(2)]),
       [],
       ['Transaction Details'],
       ['Date', 'Name', 'Type', 'Category', 'Amount', 'Description'],
@@ -152,7 +170,7 @@ const [endDate, setEndDate] = useState('')
         item.name || '',
         item.type || '',
         item.category || '',
-        Number(item.amount) || 0,
+        round2(item.amount).toFixed(2),
         item.description || '',
       ]),
     ]
@@ -277,11 +295,26 @@ link.download = `PaisaPath-Report-${reportType}-${filePeriod}.csv`
             ↓ Download CSV
           </button>
 
-          <button type="button" onClick={handlePrint}>
+          <button
+            type="button"
+            onClick={handlePrint}
+            disabled={!isValidPeriod}
+          >
             Print / Save PDF
           </button>
         </div>
       </div>
+
+      {loadError && (
+        <p className="form-error" role="alert">
+          {loadError}
+        </p>
+      )}
+      {loading && (
+        <p className="muted-text" role="status">
+          Loading financial report data...
+        </p>
+      )}
 
       {/* Report Period */}
       <div className="report-period-heading">
@@ -311,7 +344,9 @@ link.download = `PaisaPath-Report-${reportType}-${filePeriod}.csv`
 
         <div className="report-summary-card">
           <span>Period Net Balance</span>
-          <h3>Rs. {formatAmount(report.balance)}</h3>
+          <h3 className={report.balance < 0 ? 'amount-expense' : ''}>
+            {formatSignedRs(report.balance)}
+          </h3>
         </div>
       </div>
 

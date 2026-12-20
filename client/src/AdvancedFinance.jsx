@@ -519,7 +519,7 @@ function AdvancedFinance({
                           {acc.accountType} {acc.institution ? `· ${acc.institution}` : ''}
                         </span>
                       </div>
-                      <strong className="amount-income">
+                      <strong className={Number(acc.balance) < 0 ? 'amount-expense' : 'amount-income'}>
                         {formatCurrency(acc.balance, acc.currency)}
                       </strong>
                     </div>
@@ -593,6 +593,9 @@ function AdvancedFinance({
                       Cost Basis: {formatCurrency(bucket.costBasis, code)} · Gain/Loss:{' '}
                       {bucket.unrealizedGainLoss >= 0 ? '+' : ''}
                       {formatCurrency(bucket.unrealizedGainLoss, code)}
+                      {bucket.unpricedHoldingsCount > 0
+                        ? ` · ${bucket.unpricedHoldingsCount} unpriced holding(s) excluded from valued total`
+                        : ''}
                     </p>
                   </div>
                 ))}

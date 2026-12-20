@@ -50,6 +50,7 @@ function NotificationCenter({
   const [busyId, setBusyId] = useState(null)
   const [bulkBusy, setBulkBusy] = useState(false)
   const containerRef = useRef(null)
+  const triggerRef = useRef(null)
 
   useEffect(() => {
     if (!isOpen) return
@@ -66,6 +67,7 @@ function NotificationCenter({
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         setIsOpen(false)
+        triggerRef.current?.focus()
       }
     }
 
@@ -130,6 +132,7 @@ function NotificationCenter({
   return (
     <div className="notification-center-wrapper" ref={containerRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={`icon-button notification-trigger ${isOpen ? 'active' : ''}`}
         aria-label={
@@ -153,7 +156,7 @@ function NotificationCenter({
         <div
           className="notification-panel"
           role="dialog"
-          aria-label="Budget alerts notification center"
+          aria-label="Notifications center"
         >
           <div className="notification-panel-header">
             <div>
@@ -187,44 +190,50 @@ function NotificationCenter({
             </div>
           </div>
 
-          {showPrefs && notificationPreferences && onUpdatePreferences && (
+          {showPrefs && onUpdatePreferences && (
             <div className="notification-prefs-panel">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={notificationPreferences.budgetAlerts !== false}
-                  onChange={(e) =>
-                    onUpdatePreferences({
-                      budgetAlerts: e.target.checked,
-                    })
-                  }
-                />
-                Budget usage alerts (50%–100%+)
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={notificationPreferences.goalMilestones !== false}
-                  onChange={(e) =>
-                    onUpdatePreferences({
-                      goalMilestones: e.target.checked,
-                    })
-                  }
-                />
-                Goal milestone celebrations
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={notificationPreferences.billReminders !== false}
-                  onChange={(e) =>
-                    onUpdatePreferences({
-                      billReminders: e.target.checked,
-                    })
-                  }
-                />
-                Upcoming bill & goal reminders
-              </label>
+              {!notificationPreferences ? (
+                <p className="muted-text">Loading notification preferences...</p>
+              ) : (
+                <>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={notificationPreferences.budgetAlerts !== false}
+                      onChange={(e) =>
+                        onUpdatePreferences({
+                          budgetAlerts: e.target.checked,
+                        })
+                      }
+                    />
+                    Budget usage alerts (50%–100%+)
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={notificationPreferences.goalMilestones !== false}
+                      onChange={(e) =>
+                        onUpdatePreferences({
+                          goalMilestones: e.target.checked,
+                        })
+                      }
+                    />
+                    Goal milestone celebrations
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={notificationPreferences.billReminders !== false}
+                      onChange={(e) =>
+                        onUpdatePreferences({
+                          billReminders: e.target.checked,
+                        })
+                      }
+                    />
+                    Upcoming bill & goal reminders
+                  </label>
+                </>
+              )}
             </div>
           )}
 
@@ -373,11 +382,25 @@ function NotificationCenter({
                     </p>
 
                     <div className="notification-meta">
-                      <span>
-                        Rs. {formatAmount(notification.spentAmount)} of Rs.{' '}
-                        {formatAmount(notification.budgetAmount)} (
-                        {Number(notification.percentageUsed || 0).toFixed(1)}%)
-                      </span>
+                      {notification.type === 'bill_reminder' ? (
+                        <span>
+                          Bill amount: Rs. {formatAmount(notification.budgetAmount)} ·{' '}
+                          {notification.isOverBudget ? 'Overdue' : 'Upcoming due date'}
+                        </span>
+                      ) : notification.type === 'goal_milestone' ||
+                        notification.type === 'goal_reminder' ? (
+                        <span>
+                          Saved: Rs. {formatAmount(notification.spentAmount)} of Rs.{' '}
+                          {formatAmount(notification.budgetAmount)} (
+                          {Number(notification.percentageUsed || 0).toFixed(1)}%)
+                        </span>
+                      ) : (
+                        <span>
+                          Spent: Rs. {formatAmount(notification.spentAmount)} of Rs.{' '}
+                          {formatAmount(notification.budgetAmount)} (
+                          {Number(notification.percentageUsed || 0).toFixed(1)}%)
+                        </span>
+                      )}
                     </div>
 
                     <div className="notification-item-actions">

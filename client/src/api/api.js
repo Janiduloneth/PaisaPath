@@ -127,6 +127,29 @@ export const loginUser = async (credentials) => {
   return data;
 };
 
+// Change Password (authenticated)
+export const changeUserPassword = async ({ currentPassword, newPassword }) => {
+  const data = await apiRequest('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+
+  if (data.token) {
+    saveToken(data.token);
+  }
+
+  return data;
+};
+
+// Sign Out All Devices (authenticated)
+export const logoutAllDevices = async () => {
+  const data = await apiRequest('/api/auth/logout-all', {
+    method: 'POST',
+  });
+  logout();
+  return data;
+};
+
 // ======================================
 // SERVER CONNECTION
 // ======================================

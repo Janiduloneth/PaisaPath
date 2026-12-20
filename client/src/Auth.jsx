@@ -31,9 +31,9 @@ function Auth({ onAuthSuccess }) {
   };
 
   return (
-    <div className="auth-page">
+    <main className="auth-page" id="main-content">
       <div className="auth-card">
-        <div className="auth-brand-icon">P</div>
+        <div className="auth-brand-icon" aria-hidden="true">P</div>
 
         <h1>PaisaPath</h1>
         <p className="auth-tagline">
@@ -55,9 +55,11 @@ function Auth({ onAuthSuccess }) {
         <form onSubmit={handleSubmit}>
           {isRegister && (
             <div className="auth-form-group">
-              <label>Full Name</label>
+              <label htmlFor="auth-name">Full Name</label>
               <input
+                id="auth-name"
                 type="text"
+                autoComplete="name"
                 placeholder="Enter your full name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -67,9 +69,11 @@ function Auth({ onAuthSuccess }) {
           )}
 
           <div className="auth-form-group">
-            <label>Email Address</label>
+            <label htmlFor="auth-email">Email Address</label>
             <input
+              id="auth-email"
               type="email"
+              autoComplete="email"
               placeholder="Enter your email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -78,18 +82,28 @@ function Auth({ onAuthSuccess }) {
           </div>
 
           <div className="auth-form-group">
-            <label>Password</label>
+            <label htmlFor="auth-password">Password</label>
             <input
+              id="auth-password"
               type="password"
-              placeholder="Enter your password"
+              autoComplete={isRegister ? 'new-password' : 'current-password'}
+              placeholder={
+                isRegister
+                  ? 'At least 8 characters with letters & numbers'
+                  : 'Enter your password'
+              }
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              minLength={8}
+              minLength={isRegister ? 8 : undefined}
               required
             />
           </div>
 
-          {error && <p className="auth-error">{error}</p>}
+          {error && (
+            <p className="auth-error" role="alert">
+              {error}
+            </p>
+          )}
 
           <button type="submit" disabled={loading}>
             {loading
@@ -122,7 +136,7 @@ function Auth({ onAuthSuccess }) {
           Securely manage your money with PaisaPath.
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 

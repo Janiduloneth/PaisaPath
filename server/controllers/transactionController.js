@@ -96,10 +96,12 @@ export const createTransaction = async (req, res) => {
       description: parsedDescription.value,
     });
 
-    try {
-      await syncBudgetAlertsForUser(req.user._id);
-    } catch (syncError) {
-      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+    if (transaction.type === 'expense') {
+      try {
+        await syncBudgetAlertsForUser(req.user._id);
+      } catch (syncError) {
+        console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+      }
     }
 
     return res.status(201).json({
@@ -159,18 +161,41 @@ export const getTransactions = async (req, res) => {
       console.error('RECURRING SYNC ERROR:', recurringError.message);
     }
 
-    const transactions = await Transaction.find({
-      user: req.user._id,
-    }).sort({
-      date: -1,
-      createdAt: -1,
-    });
-
-    const list = Array.isArray(transactions) ? transactions : [];
+    const filter = { user: req.user._id };
+    const sortSpec = { date: -1, createdAt: -1 };
 
     if (hasPagination) {
-      const total = list.length;
       const startIndex = (page - 1) * limit;
+      const queryObj = Transaction.find(filter).sort(sortSpec);
+
+      // Use DB-level skip/limit + countDocuments on live Mongoose queries; fallback for unit-test stubs
+      if (
+        typeof queryObj?.skip === 'function' &&
+        typeof queryObj?.limit === 'function' &&
+        typeof Transaction.countDocuments === 'function'
+      ) {
+        const [total, paginated] = await Promise.all([
+          Transaction.countDocuments(filter),
+          queryObj.skip(startIndex).limit(limit),
+        ]);
+        const safeItems = Array.isArray(paginated) ? paginated : [];
+
+        return res.status(200).json({
+          success: true,
+          count: safeItems.length,
+          pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / limit)),
+          },
+          data: safeItems,
+        });
+      }
+
+      const transactions = await queryObj;
+      const list = Array.isArray(transactions) ? transactions : [];
+      const total = list.length;
       const paginated = list.slice(startIndex, startIndex + limit);
 
       return res.status(200).json({
@@ -185,6 +210,9 @@ export const getTransactions = async (req, res) => {
         data: paginated,
       });
     }
+
+    const transactions = await Transaction.find(filter).sort(sortSpec);
+    const list = Array.isArray(transactions) ? transactions : [];
 
     return res.status(200).json({
       success: true,
@@ -411,10 +439,12 @@ export const deleteTransaction = async (req, res) => {
       });
     }
 
-    try {
-      await syncBudgetAlertsForUser(req.user._id);
-    } catch (syncError) {
-      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+    if (transaction.type === 'expense') {
+      try {
+        await syncBudgetAlertsForUser(req.user._id);
+      } catch (syncError) {
+        console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+      }
     }
 
     return res.status(200).json({

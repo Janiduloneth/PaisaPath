@@ -68,9 +68,11 @@ export const getNotifications = async (req, res) => {
       filter = normalized;
     }
 
-    await syncBudgetAlertsForUser(req.user._id);
-    await syncGoalMilestonesForUser(req.user._id);
-    await syncFinancialRemindersForUser(req.user._id);
+    await Promise.all([
+      syncBudgetAlertsForUser(req.user._id),
+      syncGoalMilestonesForUser(req.user._id),
+      syncFinancialRemindersForUser(req.user._id),
+    ]);
 
     const result = await fetchActiveNotificationsResponse(req.user._id, filter);
 
@@ -91,9 +93,11 @@ export const getNotifications = async (req, res) => {
 // Explicitly refresh budget alerts and return updated active notifications
 export const refreshNotifications = async (req, res) => {
   try {
-    const syncSummary = await syncBudgetAlertsForUser(req.user._id);
-    await syncGoalMilestonesForUser(req.user._id);
-    await syncFinancialRemindersForUser(req.user._id);
+    const [syncSummary] = await Promise.all([
+      syncBudgetAlertsForUser(req.user._id),
+      syncGoalMilestonesForUser(req.user._id),
+      syncFinancialRemindersForUser(req.user._id),
+    ]);
     const result = await fetchActiveNotificationsResponse(req.user._id, 'all');
 
     return res.status(200).json({
