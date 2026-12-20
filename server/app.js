@@ -28,6 +28,22 @@ const DEFAULT_DEV_ORIGINS = [
 const normalizeOrigin = (origin) =>
   typeof origin === 'string' ? origin.trim().replace(/\/+$/, '') : '';
 
+export const parseTrustProxy = (raw) => {
+  if (raw === undefined || raw === null) return false;
+  const normalized = String(raw).trim().toLowerCase();
+  if (!normalized || normalized === '0' || normalized === 'false') {
+    return false;
+  }
+  if (normalized === 'true') {
+    return 1;
+  }
+  if (/^\d+$/.test(normalized)) {
+    const hops = Number.parseInt(normalized, 10);
+    return hops > 0 && hops <= 10 ? hops : false;
+  }
+  return false;
+};
+
 export const getAllowedOrigins = () => {
   const configured = process.env.CLIENT_URL;
 
@@ -35,7 +51,7 @@ export const getAllowedOrigins = () => {
     return configured
       .split(',')
       .map(normalizeOrigin)
-      .filter(Boolean);
+      .filter((origin) => Boolean(origin) && origin !== '*');
   }
 
   if (process.env.NODE_ENV === 'production') {

@@ -92,7 +92,7 @@ All `/api/*` routes (except `/api/health`, `/api/auth/register`, and `/api/auth/
 
 | Domain | Endpoints |
 | --- | --- |
-| Health | `GET /api/health` |
+| Health | `GET /api/health`, `GET /api/health/ready` |
 | Auth | `POST /api/auth/register`, `POST /api/auth/login` |
 | Transactions | `GET/POST /api/transactions` (optional `?page=&limit=`), `GET/PUT/DELETE /api/transactions/:id` |
 | Budgets | `GET/POST /api/budgets`, `GET/PUT/DELETE /api/budgets/:id` |
@@ -128,12 +128,15 @@ npm --prefix client run build
 
 ## Production Deployment & Backup Guide
 
-1. **Backend Hosting (Render / Railway / Fly.io / Cloud Run):**
-   - Set `NODE_ENV=production`, `TRUST_PROXY=1`, `MONGO_URI`, `JWT_SECRET`, and `CLIENT_URL=https://your-frontend-domain`.
-   - Configure health probe on `GET /api/health` over HTTPS.
-2. **Frontend Hosting (Vercel / Netlify / Cloudflare Pages):**
-   - Build command: `npm --prefix client run build`, output directory: `client/dist`.
-   - Set `VITE_API_URL=https://your-backend-domain`.
+See [DEPLOYMENT.md](./DEPLOYMENT.md) for the complete production hosting comparison, environment variable reference, MongoDB Atlas IP allowlist & backup strategy, AI runtime disclosure, and post-deploy verification checklist.
+
+Quick summary:
+1. **Backend Hosting (VPS with Static IP / Render Pro / Railway Pro / Cloud Run + Cloud NAT):**
+   - Set `NODE_ENV=production`, `TRUST_PROXY=1` (or proxy hop count), `MONGO_URI`, `JWT_SECRET` (32+ chars), and `CLIENT_URL=https://your-frontend-domain`.
+   - Configure readiness probe on `GET /api/health/ready` (`200` when connected, `503` when disconnected) over HTTPS.
+2. **Frontend Hosting (Vercel / Cloudflare Pages / Netlify):**
+   - Build command: `npm --prefix client ci && npm --prefix client run build`, output directory: `client/dist`.
+   - Set `VITE_API_URL=https://your-backend-domain` (no trailing slash).
 3. **MongoDB Atlas & Backups:**
-   - Restrict Network Access to your backend egress IPs (avoid `0.0.0.0/0` in production).
-   - Enable automated daily MongoDB Atlas Cloud Backups / point-in-time recovery and periodically verify restore drills into a staging database.
+   - Restrict Network Access strictly to your backend static outbound IP(s) or VPC Peering / Private Endpoint (never `0.0.0.0/0` in production).
+   - Enable automated MongoDB Atlas Cloud Backups / Point-in-Time Recovery (Dedicated M10+) or scheduled encrypted `mongodump` backups, and periodically verify restore drills into staging.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 
-import app from '../app.js';
+import app, { getAllowedOrigins, parseTrustProxy } from '../app.js';
 import { sanitizeMongoMessage } from '../config/db.js';
 import User from '../models/User.js';
 import Transaction from '../models/Transaction.js';
@@ -121,6 +121,30 @@ describe('Phase 8 Launch Readiness — Health, Security Headers & Pagination', (
     assert.ok(!redacted.includes('supersecret'));
     assert.ok(!redacted.includes('dbuser'));
     assert.ok(redacted.includes('mongodb+srv://[REDACTED]@cluster0.example.mongodb.net/paisapath'));
+  });
+
+  it('parses TRUST_PROXY hop counts safely and strips wildcard CORS entries', () => {
+    assert.equal(parseTrustProxy(undefined), false);
+    assert.equal(parseTrustProxy('0'), false);
+    assert.equal(parseTrustProxy('false'), false);
+    assert.equal(parseTrustProxy('true'), 1);
+    assert.equal(parseTrustProxy('1'), 1);
+    assert.equal(parseTrustProxy('2'), 2);
+    assert.equal(parseTrustProxy('99'), false);
+    assert.equal(parseTrustProxy('invalid'), false);
+
+    const prevClientUrl = process.env.CLIENT_URL;
+    try {
+      process.env.CLIENT_URL = '*, https://app.paisapath.example/ , ';
+      assert.deepEqual(getAllowedOrigins(), ['https://app.paisapath.example']);
+
+      process.env.NODE_ENV = 'production';
+      delete process.env.CLIENT_URL;
+      assert.deepEqual(getAllowedOrigins(), []);
+    } finally {
+      if (prevClientUrl === undefined) delete process.env.CLIENT_URL;
+      else process.env.CLIENT_URL = prevClientUrl;
+    }
   });
 
   it('supports optional transaction pagination while preserving backward compatibility', async () => {

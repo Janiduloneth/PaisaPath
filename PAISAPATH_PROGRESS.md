@@ -74,53 +74,57 @@
 
 ## Production Setup & Operational Readiness Assessment
 
-### Completed Checks (PASSED)
-1. **Repository & Remote Sync:** Branch `main` verified clean and synchronized with `origin/main` at `76fec1e` prior to operational hardening (local Safe Auto Git tooling files preserved untouched).
+### Local End-to-End Verification (User-Confirmed)
+- MongoDB Atlas live connection: **VERIFIED**
+- `GET /api/health/ready`: **VERIFIED** (`ready=true`, `database=connected`)
+- Frontend Vite dev server, Login, and Dashboard load: **VERIFIED**
+- Expense transaction creation & persistence across browser refresh: **VERIFIED**
+
+### Completed Local Preparation (PASSED)
+1. **Repository & Remote Sync:** Branch `main` inspected at `aa0a83d`, synchronized with `origin/main` (local Safe Auto Git tooling files preserved untouched).
 2. **Environment Variable Presence & Format Audit (Redacted — Zero Secrets Exposed):**
-   - `server/.env`: Present. `MONGO_URI` configured (`mongodb+srv://` scheme with database name and `retryWrites`), `PORT` configured (numeric), `JWT_SECRET` configured (128 chars, strong). Missing optional/production-only keys locally: `NODE_ENV`, `CLIENT_URL` (defaults to localhost in non-production), `TRUST_PROXY`, `AI_API_KEY` (optional; deterministic local AI works without it).
-   - `client/.env`: Not present locally (falls back to `http://localhost:5001` in `client/src/api/api.js`, matching `client/.env.example`). Must be set to production HTTPS API origin during production build (`VITE_API_URL`).
-3. **MongoDB Connection Handling, Health Probes & Graceful Shutdown Hardening:**
-   - `server/config/db.js`: Added explicit connection timeouts & pooling (`serverSelectionTimeoutMS: 10000`, `socketTimeoutMS: 45000`, `maxPoolSize: 10`), runtime `error`/`disconnected` listeners with credential redaction (`sanitizeMongoMessage`), and actionable non-secret hint on `MongooseServerSelectionError`.
-   - `server/server.js`: Added production startup guard requiring strong `JWT_SECRET` (32+ chars), production warning when `CLIENT_URL` is unset, and `SIGINT`/`SIGTERM` graceful HTTP + MongoDB shutdown.
-   - `server/app.js`: Enhanced `GET /api/health` with `ready` boolean and added `GET /api/health/ready` readiness probe returning `200` when connected and `503` when disconnected.
-4. **Dependency Vulnerability Audit (`npm audit`):**
-   - Backend production dependencies (`npm --prefix server audit --omit=dev`): **0 vulnerabilities**.
-   - Backend full audit (`npm --prefix server audit`): **2 moderate** vulnerabilities restricted exclusively to devDependency `nodemon` → `minimatch` (not bundled or installed in production with `--omit=dev`).
-   - Frontend dependencies (`npm --prefix client audit`): Remediated 2 devDependency advisories (`cross-spawn` critical, `minimatch` low) via non-breaking `npm --prefix client audit fix`; now **0 vulnerabilities** across both production and dev dependencies.
-5. **CI & Lockfile Compatibility (`.github/workflows/ci.yml`):**
-   - `server/package-lock.json` and `client/package-lock.json` are tracked in Git (`lockfileVersion: 3`) and synchronized with `package.json` for `npm ci`.
-   - Verified `engines` compatibility for `express@5.3.0`, `mongoose@9.13.1`, `vite@8.3.8`, `eslint@10.15.0`, and `react@19.3.1` with GitHub Actions `node-version: 22`.
-6. **Automated Verification Gate:**
-   - Backend Automated Tests (`npm --prefix server test`): **69 / 69 PASSED** (22 suites)
+   - `server/.env`: Present with `MONGO_URI`, `PORT`, `JWT_SECRET` (128 chars). Production-only keys (`NODE_ENV=production`, `CLIENT_URL`, `TRUST_PROXY`) documented in `server/.env.example` and `DEPLOYMENT.md`.
+   - `client/.env`: Local fallback `http://localhost:5001` matches `client/.env.example`; `VITE_API_URL` required for production Vite builds.
+3. **Production Deployment Documentation (`DEPLOYMENT.md` & `README.md`):**
+   - Documented backend & frontend hosting requirements, static-egress-IP hosting comparison (avoiding `0.0.0.0/0`), complete redacted production environment variable reference, CORS/HTTPS/HSTS/`TRUST_PROXY`/health-readiness/error-handling verification, MongoDB Atlas IP & backup strategy, honest AI behavior disclosure, and post-deploy live verification checklist.
+   - Deferred platform-specific manifests (`vercel.json`, `render.yaml`, `Dockerfile`, etc.) until hosting platform selection is approved by the user.
+4. **Production Security & Config Hardening:**
+   - `server/config/db.js`: Timeouts (`serverSelectionTimeoutMS: 10000`, `socketTimeoutMS: 45000`, `maxPoolSize: 10`), runtime `error`/`disconnected` listeners, and credential redaction (`sanitizeMongoMessage`).
+   - `server/server.js`: Production startup guard requiring strong `JWT_SECRET` (32+ chars), production warning if `CLIENT_URL` is unset, `parseTrustProxy` hop-count support (`1`–`10` / `true`), and `SIGINT`/`SIGTERM` graceful HTTP + MongoDB shutdown.
+   - `server/app.js`: `GET /api/health` (liveness) + `GET /api/health/ready` (readiness `200`/`503`), wildcard (`*`) stripping in `getAllowedOrigins()`, fail-closed CORS in production, HSTS & security headers.
+5. **AI Integration Audit:**
+   - Verified `server/controllers/aiAssistantController.js` & `server/services/aiAssistantService.js`: runs 100% deterministically on-server using authenticated MongoDB records with zero outbound external LLM calls today. No external AI API key is required for launch; `AI_API_KEY` is documented as reserved/optional.
+6. **Dependency Vulnerability Audit (`npm audit`):**
+   - Backend production (`npm --prefix server audit --omit=dev`): **0 vulnerabilities**.
+   - Backend full (`npm --prefix server audit`): **2 moderate** dev-only advisories (`nodemon` → `minimatch`; excluded from production installs).
+   - Frontend (`npm --prefix client audit`): **0 vulnerabilities** (production & dev).
+7. **Automated Verification Gate:**
+   - Backend Automated Tests (`npm --prefix server test`): **70 / 70 PASSED** (22 suites)
    - Backend JS Syntax Checks (`node --check`): **PASSED**
    - Frontend Automated Tests (`npm --prefix client test`): **2 / 2 PASSED** (1 suite)
    - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
    - Frontend Production Build (`npm --prefix client run build`): **PASSED**
 
-### Failed Checks
-- **Live MongoDB Atlas Connectivity (Read-Only Ping):** **FAILED** (`MongooseServerSelectionError`, `ReplicaSetNoPrimary`, TLS `SSL alert number 80` across all 3 cluster nodes after DNS SRV discovery succeeded).
-  - **Root Cause:** Current machine's outbound IP is not allowed in MongoDB Atlas **Network Access** IP Access List (Atlas terminates TLS handshake with alert 80 for non-whitelisted IPs).
-
-### Remaining Production Deployment & Operational Tasks
-1. **[BLOCKER — Next Action] MongoDB Atlas Network Access Configuration:**
-   - In MongoDB Atlas → **Security → Network Access**, add the current developer IP via **Add Current IP Address** (marked temporary / expiring) to verify live read-only ping and API smoke tests locally.
-   - For production deployment, allow **only** the backend host's static outbound IP(s) or use **VPC Peering / AWS/GCP/Azure Private Endpoint** — **never** leave `0.0.0.0/0` enabled permanently.
-2. **Live Backend & Atlas Smoke Verification:**
-   - Once IP is allowed, re-run read-only Atlas ping, verify `GET /api/health` and `GET /api/health/ready` (`200`), and run non-destructive smoke tests without touching real user data.
-3. **Production Hosting & Environment Provisioning:**
-   - Choose and provision frontend host (e.g., Vercel / Netlify / Cloudflare Pages) and backend host (e.g., Render / Railway / Fly.io / Cloud Run) with HTTPS enabled.
-   - Configure production backend env vars: `NODE_ENV=production`, `PORT`, `MONGO_URI`, `JWT_SECRET` (32+ random chars), `CLIENT_URL=https://<your-frontend-domain>`, `TRUST_PROXY=1`, optional `AI_API_KEY`.
-   - Configure production frontend build env var: `VITE_API_URL=https://<your-backend-domain>`.
-   - Note: Current auth/AI rate limiters use in-memory stores; suitable for single-instance deployment, and should move to a shared store (e.g., Redis) before scaling horizontally to multiple backend replicas.
-4. **MongoDB Atlas Backups & Monitoring:**
-   - Enable automated MongoDB Atlas Cloud Backups / Point-in-Time Recovery and uptime alerts on `GET /api/health/ready`.
+### Remaining Production Deployment & Operational Blockers (Awaiting User Decision / Access)
+1. **[APPROVAL REQUIRED — Next Action] Choose Hosting Platform & Billing Tier:**
+   - Select Frontend host (recommended: **Vercel** or **Cloudflare Pages**, free tier available) and Backend host with static outbound IPv4 for MongoDB Atlas (avoiding `0.0.0.0/0`):
+     - Low-cost dedicated static IP VPS (**DigitalOcean Droplet / AWS Lightsail / Hetzner**, ~$4–$6/mo) + Caddy HTTPS, **or**
+     - Managed PaaS with Dedicated Static IPs (**Render Pro + Dedicated IPs** or **Railway Pro** or **Google Cloud Run + Cloud NAT**).
+   - Once chosen, implement only the matching platform deployment config file(s).
+2. **External Provisioning & Production Secrets:**
+   - Provision chosen frontend/backend hosts, configure HTTPS custom domains (if desired), and populate production env vars (`NODE_ENV=production`, `MONGO_URI` with least-privilege DB user, `JWT_SECRET`, `CLIENT_URL`, `TRUST_PROXY`, `VITE_API_URL`) inside host secret managers.
+3. **MongoDB Atlas Production Network Access & Backups:**
+   - Replace temporary developer IP with production backend static egress IP(s) (or Private Endpoint/VPC Peering on Atlas M10+). Never use `0.0.0.0/0`.
+   - Enable automated MongoDB Atlas Cloud Backups / PITR (M10+) or scheduled encrypted `mongodump` backups (if temporarily on M0/Flex).
+4. **Live Production Smoke Verification:**
+   - Verify live `GET https://<api>/api/health/ready`, CORS allowlist/rejection, HSTS/HTTPS, login/auth, transaction persistence, and rate-limit headers against actual live URLs before marking production launch complete.
 5. **UI/UX Redesign & Visual Audit (Explicitly Deferred):**
-   - Deferred until production infrastructure and Atlas connectivity are verified.
+   - Deferred until production deployment is verified.
 
 ---
 
 ## Outstanding Blockers & External Requirements
 
-- **MongoDB Atlas Network Access (Active Blocker):** Requires user access to MongoDB Atlas Console to allow current IP (temporarily for local verification) and later production backend static egress IP(s) / Private Endpoint.
-- **Production Hosting Accounts & Domains:** Requires user choice/credentials for frontend & backend hosting platforms and custom domains.
-- **External AI Provider Key (Optional):** `AI_API_KEY` is not set; PaisaPath AI currently operates cleanly in deterministic grounded server-side mode without external API credentials.
+- **Hosting Platform Choice & Billing Approval (Active Blocker):** User approval required before creating any cloud hosting accounts, paid tiers, static IPs, or platform-specific deployment manifests.
+- **MongoDB Atlas Production Tier & Network Access:** Requires production backend static outbound IP(s) to allowlist in Atlas (no `0.0.0.0/0`) and backup policy confirmation (M10+ Cloud Backups vs. M0/Flex encrypted `mongodump`).
+- **External AI Provider Key (Not Required for Launch):** PaisaPath AI operates deterministically on-server without external API calls.

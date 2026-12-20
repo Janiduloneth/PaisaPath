@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import connectDB from './config/db.js';
-import app, { getAllowedOrigins } from './app.js';
+import app, { getAllowedOrigins, parseTrustProxy } from './app.js';
 
 dotenv.config({ path: new URL('./.env', import.meta.url) });
 
@@ -24,8 +24,9 @@ if (isProduction && getAllowedOrigins().length === 0) {
   );
 }
 
-if (process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true') {
-  app.set('trust proxy', 1);
+const trustProxySetting = parseTrustProxy(process.env.TRUST_PROXY);
+if (trustProxySetting) {
+  app.set('trust proxy', trustProxySetting);
 }
 
 // Server
