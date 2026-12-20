@@ -3175,6 +3175,63 @@ button {
   margin-top: 4px;
 }
 
+/* =========================================
+   PAISAPATH - PHASE 4 FINANCIAL INTELLIGENCE
+========================================= */
+
+.fi-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.fi-subpanel {
+  padding: 20px;
+  background: #141d17;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.health-score-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: #20382a;
+  border: 1px solid #3c664c;
+}
+
+.health-score-pill strong {
+  color: var(--green);
+  font-size: 20px;
+}
+
+.health-score-pill span {
+  color: #c4d8c9;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.debt-payment-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.debt-payment-row input {
+  flex: 1;
+  min-width: 150px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #35483a;
+  background: #111a14;
+  color: var(--text);
+  font-size: 13px;
+}
+
+
 
 
 

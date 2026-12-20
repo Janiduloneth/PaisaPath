@@ -1,0 +1,461 @@
+import Transaction from '../models/Transaction.js';
+import Budget from '../models/Budget.js';
+import RecurringTransaction from '../models/RecurringTransaction.js';
+import BillSubscription from '../models/BillSubscription.js';
+import DebtAccount from '../models/DebtAccount.js';
+import {
+  getBudgetPeriodRange,
+  getColomboDateKey,
+  isDateInBudgetRange,
+} from '../utils/budgetDateUtils.js';
+import {
+  estimateMonthlyAmount,
+  getColomboTodayKey,
+  parseDateKey,
+} from '../utils/recurringDateUtils.js';
+import { estimateMonthlyBillingCost } from './billController.js';
+
+const roundCurrency = (value) => Math.round(value * 100) / 100;
+const roundPercent = (value) => Math.round(value * 10) / 10;
+const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
+
+const getRecentMonthsOrdered = (todayKey, count = 6) => {
+  const parts = parseDateKey(todayKey);
+  if (!parts) return [];
+
+  return Array.from({ length: count }, (_, idx) => {
+    const d = new Date(
+      Date.UTC(parts.year, parts.month - 1 - (count - 1 - idx), 1, 12, 0, 0)
+    );
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const label = new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      year: '2-digit',
+      timeZone: 'Asia/Colombo',
+    }).format(d);
+    return { key: `${y}-${m}`, label };
+  });
+};
+
+export const computeFinancialIntelligence = ({
+  transactions = [],
+  budgets = [],
+  recurringRules = [],
+  bills = [],
+  debts = [],
+  todayKey = getColomboTodayKey(),
+}) => {
+  const plainTx = transactions.map(toPlain);
+  const months = getRecentMonthsOrdered(todayKey, 6);
+  const monthBuckets = new Map(
+    months.map((m) => [
+      m.key,
+      {
+        key: m.key,
+        label: m.label,
+        income: 0,
+        expenses: 0,
+        savings: 0,
+        net: 0,
+        categories: {},
+      },
+    ])
+  );
+
+  let allTimeIncome = 0;
+  let allTimeExpenses = 0;
+  let allTimeSavings = 0;
+  let weekendSpend = 0;
+  let weekdaySpend = 0;
+  let expenseCountRecent = 0;
+
+  for (const tx of plainTx) {
+    const amount = Number(tx.amount) || 0;
+    if (amount <= 0) continue;
+
+    if (tx.type === 'income') allTimeIncome += amount;
+    else if (tx.type === 'expense') allTimeExpenses += amount;
+    else if (tx.type === 'saving') allTimeSavings += amount;
+
+    const dateKey = getColomboDateKey(tx.date);
+    const monthKey = dateKey ? dateKey.slice(0, 7) : '';
+    const bucket = monthBuckets.get(monthKey);
+    if (!bucket) continue;
+
+    if (tx.type === 'income') {
+      bucket.income = roundCurrency(bucket.income + amount);
+    } else if (tx.type === 'expense') {
+      bucket.expenses = roundCurrency(bucket.expenses + amount);
+      const cat = (tx.category || 'Other').trim() || 'Other';
+      bucket.categories[cat] = roundCurrency((bucket.categories[cat] || 0) + amount);
+      expenseCountRecent += 1;
+
+      const parsed = parseDateKey(dateKey);
+      if (parsed) {
+        const dow = new Date(
+          Date.UTC(parsed.year, parsed.month - 1, parsed.day, 12, 0, 0)
+        ).getUTCDay();
+        if (dow === 0 || dow === 6) weekendSpend += amount;
+        else weekdaySpend += amount;
+      }
+    } else if (tx.type === 'saving') {
+      bucket.savings = roundCurrency(bucket.savings + amount);
+    }
+  }
+
+  const monthlySeries = Array.from(monthBuckets.values()).map((b) => ({
+    ...b,
+    net: roundCurrency(b.income - b.expenses - b.savings),
+  }));
+
+  const currentMonth = monthlySeries[monthlySeries.length - 1] || null;
+  const previousMonth = monthlySeries[monthlySeries.length - 2] || null;
+
+  // Month-over-month category trend comparison
+  const allCats = new Set([
+    ...Object.keys(currentMonth?.categories || {}),
+    ...Object.keys(previousMonth?.categories || {}),
+  ]);
+
+  const categoryTrends = Array.from(allCats)
+    .map((category) => {
+      const currentAmt = roundCurrency(currentMonth?.categories?.[category] || 0);
+      const prevAmt = roundCurrency(previousMonth?.categories?.[category] || 0);
+      const delta = roundCurrency(currentAmt - prevAmt);
+      const changePercent =
+        prevAmt > 0
+          ? roundPercent(((currentAmt - prevAmt) / prevAmt) * 100)
+          : currentAmt > 0
+            ? 100
+            : 0;
+
+      return {
+        category,
+        currentAmount: currentAmt,
+        previousAmount: prevAmt,
+        delta,
+        changePercent,
+      };
+    })
+    .sort((a, b) => b.currentAmount - a.currentAmount);
+
+  const spendingBehavior = {
+    weekdaySpending: roundCurrency(weekdaySpend),
+    weekendSpending: roundCurrency(weekendSpend),
+    averageExpenseSize:
+      expenseCountRecent > 0
+        ? roundCurrency((weekdaySpend + weekendSpend) / expenseCountRecent)
+        : 0,
+    monthlyComparison: {
+      currentMonthLabel: currentMonth?.label || '',
+      previousMonthLabel: previousMonth?.label || '',
+      incomeDelta: roundCurrency(
+        (currentMonth?.income || 0) - (previousMonth?.income || 0)
+      ),
+      expenseDelta: roundCurrency(
+        (currentMonth?.expenses || 0) - (previousMonth?.expenses || 0)
+      ),
+      savingsDelta: roundCurrency(
+        (currentMonth?.savings || 0) - (previousMonth?.savings || 0)
+      ),
+    },
+  };
+
+  // ============================================
+  // TRANSPARENT FINANCIAL HEALTH SCORE (0 - 100)
+  // ============================================
+  const activeMonths = monthlySeries.filter(
+    (m) => m.income > 0 || m.expenses > 0 || m.savings > 0
+  );
+  const recent3 = monthlySeries.slice(-3);
+  const recent3Active = Math.max(
+    1,
+    recent3.filter((m) => m.income > 0 || m.expenses > 0 || m.savings > 0).length
+  );
+  const avgIncome = roundCurrency(
+    recent3.reduce((s, m) => s + m.income, 0) / recent3Active
+  );
+  const avgExpenses = roundCurrency(
+    recent3.reduce((s, m) => s + m.expenses, 0) / recent3Active
+  );
+  const avgSavings = roundCurrency(
+    recent3.reduce((s, m) => s + m.savings, 0) / recent3Active
+  );
+
+  const hasSufficientData = activeMonths.length > 0;
+
+  // Component 1: Savings Rate (0-25 pts; 20%+ savings rate = 25 pts)
+  const savingsRatePct =
+    avgIncome > 0 ? roundPercent((avgSavings / avgIncome) * 100) : 0;
+  const savingsScore = hasSufficientData
+    ? Math.min(25, Math.round((Math.max(0, savingsRatePct) / 20) * 25))
+    : 0;
+
+  // Component 2: Expense Control / Income Coverage (0-25 pts; <=70% expense ratio = 25 pts)
+  const expenseRatioPct =
+    avgIncome > 0 ? roundPercent((avgExpenses / avgIncome) * 100) : 0;
+  const expenseScore = !hasSufficientData
+    ? 0
+    : avgIncome <= 0
+      ? 0
+      : expenseRatioPct <= 70
+        ? 25
+        : expenseRatioPct >= 100
+          ? 0
+          : Math.round(((100 - expenseRatioPct) / 30) * 25);
+
+  // Component 3: Budget Adherence (0-25 pts based on % of budgets within limit)
+  const plainBudgets = budgets.map(toPlain);
+  let withinLimitCount = 0;
+  if (plainBudgets.length > 0) {
+    const monthlyRange = getBudgetPeriodRange('monthly');
+    const weeklyRange = getBudgetPeriodRange('weekly');
+
+    for (const b of plainBudgets) {
+      const range = b.period === 'weekly' ? weeklyRange : monthlyRange;
+      const spent = plainTx.reduce((sum, tx) => {
+        if (tx.type !== 'expense' || !isDateInBudgetRange(tx.date, range)) {
+          return sum;
+        }
+        if (
+          b.scope === 'category' &&
+          (tx.category || '').trim().toLowerCase() !==
+            (b.category || '').trim().toLowerCase()
+        ) {
+          return sum;
+        }
+        return sum + (Number(tx.amount) || 0);
+      }, 0);
+      if (spent <= Number(b.amount || 0)) withinLimitCount += 1;
+    }
+  }
+  const budgetScore =
+    plainBudgets.length === 0
+      ? hasSufficientData
+        ? 15
+        : 0
+      : Math.round((withinLimitCount / plainBudgets.length) * 25);
+
+  // Component 4: Bills & Debt Readiness (0-25 pts; penalizes overdue bills & high debt-payment-to-income)
+  const plainBills = bills.map(toPlain);
+  const overdueBillsCount = plainBills.filter(
+    (b) => b.status !== 'paid' && b.dueDate < todayKey
+  ).length;
+  const activeDebts = debts.map(toPlain).filter((d) => d.status === 'active');
+  const monthlyDebtObligation = activeDebts.reduce(
+    (sum, d) => sum + (Number(d.minimumPayment) || 0),
+    0
+  );
+  const dtiRatio = avgIncome > 0 ? (monthlyDebtObligation / avgIncome) * 100 : 0;
+  let readinessScore = hasSufficientData ? 25 : 0;
+  if (hasSufficientData) {
+    readinessScore -= Math.min(12, overdueBillsCount * 6);
+    if (dtiRatio > 40) readinessScore -= 13;
+    else if (dtiRatio > 25) readinessScore -= 7;
+    else if (dtiRatio > 15) readinessScore -= 3;
+    readinessScore = Math.max(0, readinessScore);
+  }
+
+  const totalScore = hasSufficientData
+    ? Math.min(100, savingsScore + expenseScore + budgetScore + readinessScore)
+    : null;
+
+  const scoreBand =
+    totalScore === null
+      ? 'Insufficient Data'
+      : totalScore >= 80
+        ? 'Strong'
+        : totalScore >= 60
+          ? 'Steady'
+          : totalScore >= 40
+            ? 'Building'
+            : 'Needs Attention';
+
+  const healthScore = {
+    score: totalScore,
+    band: scoreBand,
+    hasSufficientData,
+    methodologyNote:
+      'Transparent 100-point educational summary across four equal 25-point pillars using only your recorded PaisaPath data. This is not licensed financial advice.',
+    components: [
+      {
+        key: 'savings_rate',
+        label: 'Savings Rate',
+        score: savingsScore,
+        maxScore: 25,
+        explanation:
+          avgIncome > 0
+            ? `Recent average savings rate is ${savingsRatePct}% (20%+ earns full 25/25).`
+            : 'Record income and saving transactions to evaluate your savings rate.',
+      },
+      {
+        key: 'expense_control',
+        label: 'Expense-to-Income Ratio',
+        score: expenseScore,
+        maxScore: 25,
+        explanation:
+          avgIncome > 0
+            ? `Recent expenses represent ${expenseRatioPct}% of income (70% or below earns full 25/25).`
+            : 'Record income and expenses to evaluate expense coverage.',
+      },
+      {
+        key: 'budget_adherence',
+        label: 'Budget Adherence',
+        score: budgetScore,
+        maxScore: 25,
+        explanation:
+          plainBudgets.length > 0
+            ? `${withinLimitCount} of ${plainBudgets.length} active budget(s) are currently within target.`
+            : 'Baseline 15/25 assigned because no budgets are set yet—create budgets for precise tracking.',
+      },
+      {
+        key: 'bills_debt_readiness',
+        label: 'Bills & Debt Readiness',
+        score: readinessScore,
+        maxScore: 25,
+        explanation:
+          overdueBillsCount > 0
+            ? `${overdueBillsCount} overdue bill(s) detected; monthly minimum debt obligations are ${roundPercent(dtiRatio)}% of recent income.`
+            : `No overdue bills; monthly minimum debt obligations are ${roundPercent(dtiRatio)}% of recent income.`,
+      },
+    ],
+  };
+
+  // ============================================
+  // CASH FLOW FORECASTING (Next 6 Months)
+  // ============================================
+  const currentBalance = roundCurrency(
+    allTimeIncome - allTimeExpenses - allTimeSavings
+  );
+  const activeRecurring = recurringRules
+    .map(toPlain)
+    .filter((r) => r.status === 'active');
+
+  const recurringMonthlyIncome = roundCurrency(
+    activeRecurring
+      .filter((r) => r.type === 'income')
+      .reduce((sum, r) => sum + estimateMonthlyAmount(r.amount, r.frequency), 0)
+  );
+  const recurringMonthlyExpenses = roundCurrency(
+    activeRecurring
+      .filter((r) => r.type === 'expense')
+      .reduce((sum, r) => sum + estimateMonthlyAmount(r.amount, r.frequency), 0)
+  );
+  const billsMonthlyTotal = roundCurrency(
+    plainBills
+      .filter((b) => b.billingFrequency !== 'one_time')
+      .reduce(
+        (sum, b) =>
+          sum + estimateMonthlyBillingCost(b.amount, b.billingFrequency),
+        0
+      )
+  );
+
+  // Use the higher of active recurring commitments or recent historical average to stay realistic
+  const expectedMonthlyIncome = roundCurrency(
+    Math.max(recurringMonthlyIncome, avgIncome)
+  );
+  const expectedMonthlyExpenses = roundCurrency(
+    Math.max(recurringMonthlyExpenses + billsMonthlyTotal, avgExpenses)
+  );
+
+  const todayParts = parseDateKey(todayKey);
+  const forecastMonths = [];
+  let baselineBal = currentBalance;
+  let bestCaseBal = currentBalance;
+  let conservativeBal = currentBalance;
+
+  for (let i = 1; i <= 6; i += 1) {
+    const d = todayParts
+      ? new Date(Date.UTC(todayParts.year, todayParts.month - 1 + i, 1, 12, 0, 0))
+      : new Date();
+    const label = new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Asia/Colombo',
+    }).format(d);
+
+    const baselineNet = roundCurrency(
+      expectedMonthlyIncome - expectedMonthlyExpenses
+    );
+    const bestNet = roundCurrency(
+      expectedMonthlyIncome * 1.1 - expectedMonthlyExpenses * 0.9
+    );
+    const conservativeNet = roundCurrency(
+      expectedMonthlyIncome * 0.9 - expectedMonthlyExpenses * 1.15
+    );
+
+    baselineBal = roundCurrency(baselineBal + baselineNet);
+    bestCaseBal = roundCurrency(bestCaseBal + bestNet);
+    conservativeBal = roundCurrency(conservativeBal + conservativeNet);
+
+    forecastMonths.push({
+      monthOffset: i,
+      label,
+      expectedIncome: expectedMonthlyIncome,
+      expectedExpenses: expectedMonthlyExpenses,
+      baselineNet,
+      baselineBalance: baselineBal,
+      bestCaseBalance: bestCaseBal,
+      conservativeBalance: conservativeBal,
+    });
+  }
+
+  const cashFlowForecast = {
+    currentBalance,
+    expectedMonthlyIncome,
+    expectedMonthlyExpenses,
+    recurringMonthlyIncome,
+    recurringMonthlyExpenses,
+    billsMonthlyTotal,
+    projections: forecastMonths,
+    assumptions: [
+      'Baseline combines your active recurring schedules, recurring bills/subscriptions, and 3-month transaction averages.',
+      'Best-case scenario models +10% income and -10% expenses; conservative models -10% income and +15% expenses.',
+      'Projections are estimates and not guaranteed future account balances.',
+    ],
+  };
+
+  return {
+    monthlySeries,
+    categoryTrends,
+    spendingBehavior,
+    healthScore,
+    cashFlowForecast,
+  };
+};
+
+// GET /api/financial-intelligence
+export const getFinancialIntelligence = async (req, res) => {
+  try {
+    const [transactions, budgets, recurringRules, bills, debts] =
+      await Promise.all([
+        Transaction.find({ user: req.user._id }),
+        Budget.find({ user: req.user._id }),
+        RecurringTransaction.find({ user: req.user._id }),
+        BillSubscription.find({ user: req.user._id }),
+        DebtAccount.find({ user: req.user._id }),
+      ]);
+
+    const data = computeFinancialIntelligence({
+      transactions: Array.isArray(transactions) ? transactions : [],
+      budgets: Array.isArray(budgets) ? budgets : [],
+      recurringRules: Array.isArray(recurringRules) ? recurringRules : [],
+      bills: Array.isArray(bills) ? bills : [],
+      debts: Array.isArray(debts) ? debts : [],
+    });
+
+    return res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    console.error('FINANCIAL INTELLIGENCE ERROR:', error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to compute financial intelligence.',
+    });
+  }
+};

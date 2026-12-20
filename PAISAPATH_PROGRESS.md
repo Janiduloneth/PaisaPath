@@ -31,28 +31,32 @@
      - Bills & subscriptions tracking (`one_time`, `weekly`, `monthly`, `quarterly`, `yearly`), due dates & upcoming reminders (`Asia/Colombo`), paid/unpaid/overdue status computation, one-click Mark Paid (records expense transaction, syncs budget alerts, advances recurring due dates), optional Recurring Transaction linkage, monthly/yearly subscription cost summaries, frontend `Bills & Subs` page, 5 automated backend tests.
 
 ### Phase 3 — Savings Intelligence (Completed)
-- **Completed:**
-  1. **Goal Milestones** *(completed, committing now)*
-     - Persisted 25%, 50%, 75%, and 100% positive milestone notifications in MongoDB (`Notification` model extended with `type: 'goal_milestone'`, partial unique index per user/goal/milestone), encouraging non-shaming copy, dismissible from both Notification Center and Savings Goals page.
-  2. **Automated Savings Plans** *(completed, committing now)*
-     - Flexible user-defined savings schedules (`SavingsPlan` model + `/api/savings-plans`) linked to user-owned `SavingsGoal` records with pause/resume/edit/delete and explicit user-confirmed contribution recording (explicitly never moves bank funds automatically).
-  3. **Smart Savings Recommendations & Savings Forecasting** *(completed, committing now)*
-     - Server-side `/api/savings-intelligence` analyzing recent `Asia/Colombo` income, expenses, subscriptions, savings goals, and plans to produce realistic explained savings recommendations and baseline/optimistic/conservative completion forecasts with transparent assumptions and uncertainty disclosures.
-     - Integrated `SavingsIntelligence.jsx` UI inside Savings Goals + 4 automated backend tests.
+- **Completed:** (`198120b`, pushed to `origin/main`)
+  1. **Goal Milestones** — Persisted 25%, 50%, 75%, and 100% positive milestone notifications in MongoDB (`Notification` model extended with `type: 'goal_milestone'`), encouraging non-shaming copy, dismissible from both Notification Center and Savings Goals page.
+  2. **Automated Savings Plans** — Flexible user-defined savings schedules (`SavingsPlan` model + `/api/savings-plans`) with pause/resume/edit/delete and explicit user-confirmed contribution recording (never moves bank funds automatically).
+  3. **Smart Savings Recommendations & Savings Forecasting** — Server-side `/api/savings-intelligence` analyzing recent `Asia/Colombo` data for grounded recommendations and baseline/optimistic/conservative completion forecasts with transparent assumptions.
+
+### Phase 4 — Financial Intelligence (Completed)
+- **Completed:** *(committing now)*
+  1. **Advanced Spending Analysis** — 6-month `Asia/Colombo` series, month-over-month category trends, weekday vs. weekend spending behavior, and average expense size.
+  2. **Financial Health Score** — Transparent 0–100 educational score across 4 equal 25-point pillars (Savings Rate, Expense-to-Income Ratio, Budget Adherence, Bills & Debt Readiness) with clear per-component explanations and insufficient-data honesty.
+  3. **Cash Flow Forecasting** — 6-month projected balance combining active recurring schedules, bills/subscriptions, and recent averages across Baseline, Best-Case, and Conservative scenarios.
+  4. **Net Worth Tracking** — `NetWorthItem` & `NetWorthSnapshot` models (`/api/net-worth`), manual valuation updates, historical snapshots, and explicit Verified vs. Estimate distinction.
+  5. **Debt Management** — `DebtAccount` model (`/api/debts`), APR monthly-compounding payoff amortization engine, underpayment warnings, Avalanche/Snowball priority ordering, user-confirmed debt payment recording, frontend `Wealth & Debt` page, and 4 automated backend tests.
 
 ---
 
 ## Current Phase & Active Task
 
-- **Current Phase:** Phase 4 — Financial Intelligence
-- **Active Task:** Advanced Spending Analysis, Financial Health Score, Cash Flow Forecasting, Net Worth Tracking, and Debt Management
-- **Next Phase After Current:** Phase 5 — PaisaPath AI
+- **Current Phase:** Phase 5 — PaisaPath AI
+- **Active Task:** AI Financial Assistant, Personalized Recommendations, Natural Language Financial Queries, and Spending Pattern Analysis
+- **Next Phase After Current:** Phase 6 — PaisaPath Companion
 
 ---
 
-## Latest Verification Baseline (Phase 3 Complete — Savings Intelligence)
+## Latest Verification Baseline (Phase 4 Complete — Financial Intelligence)
 
-- Backend Automated Tests (`npm --prefix server test`): **52 / 52 PASSED** (15 suites)
+- Backend Automated Tests (`npm --prefix server test`): **56 / 56 PASSED** (17 suites)
 - Backend JS Syntax Checks (`node --check`): **PASSED**
 - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
 - Frontend Production Build (`npm --prefix client run build`): **PASSED**

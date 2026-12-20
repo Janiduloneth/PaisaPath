@@ -524,3 +524,70 @@ export const getSavingsIntelligence = async () => {
   const data = await apiRequest('/api/savings-intelligence');
   return data.data || null;
 };
+
+// ======================================
+// PHASE 4: NET WORTH, DEBT & FINANCIAL INTELLIGENCE API
+// ======================================
+
+export const getNetWorthOverview = async () => {
+  return await apiRequest('/api/net-worth');
+};
+
+export const addNetWorthItem = async (item) => {
+  return await apiRequest('/api/net-worth/items', {
+    method: 'POST',
+    body: JSON.stringify(item),
+  });
+};
+
+export const updateNetWorthItem = async (id, item) => {
+  return await apiRequest(`/api/net-worth/items/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(item),
+  });
+};
+
+export const deleteNetWorthItem = async (id) => {
+  return await apiRequest(`/api/net-worth/items/${id}`, {
+    method: 'DELETE',
+  });
+};
+
+export const getDebtAccounts = async () => {
+  return await apiRequest('/api/debts');
+};
+
+export const addDebtAccount = async (debt) => {
+  return await apiRequest('/api/debts', {
+    method: 'POST',
+    body: JSON.stringify(debt),
+  });
+};
+
+export const updateDebtAccount = async (id, debt) => {
+  return await apiRequest(`/api/debts/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(debt),
+  });
+};
+
+export const recordDebtPayment = async (
+  id,
+  { amount, recordTransaction = true }
+) => {
+  return await apiRequest(`/api/debts/${id}/payment`, {
+    method: 'PATCH',
+    body: JSON.stringify({ amount, recordTransaction }),
+  });
+};
+
+export const deleteDebtAccount = async (id) => {
+  return await apiRequest(`/api/debts/${id}`, {
+    method: 'DELETE',
+  });
+};
+
+export const getFinancialIntelligence = async () => {
+  const data = await apiRequest('/api/financial-intelligence');
+  return data.data || null;
+};

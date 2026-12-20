@@ -9,6 +9,9 @@ import recurringTransactionRoutes from './routes/recurringTransactionRoutes.js';
 import billRoutes from './routes/billRoutes.js';
 import savingsPlanRoutes from './routes/savingsPlanRoutes.js';
 import savingsIntelligenceRoutes from './routes/savingsIntelligenceRoutes.js';
+import netWorthRoutes from './routes/netWorthRoutes.js';
+import debtRoutes from './routes/debtRoutes.js';
+import financialIntelligenceRoutes from './routes/financialIntelligenceRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 
@@ -87,6 +90,9 @@ app.use('/api/recurring-transactions', recurringTransactionRoutes);
 app.use('/api/bills', billRoutes);
 app.use('/api/savings-plans', savingsPlanRoutes);
 app.use('/api/savings-intelligence', savingsIntelligenceRoutes);
+app.use('/api/net-worth', netWorthRoutes);
+app.use('/api/debts', debtRoutes);
+app.use('/api/financial-intelligence', financialIntelligenceRoutes);
 
 // Health / Test Route
 app.get('/', (req, res) => {

@@ -4,6 +4,7 @@ import Budgets from './Budgets'
 import RecurringTransactions from './RecurringTransactions'
 import BillsSubscriptions from './BillsSubscriptions'
 import SavingsIntelligence from './SavingsIntelligence'
+import FinancialIntelligence from './FinancialIntelligence'
 import NotificationCenter from './NotificationCenter'
 import SpendingInsights from './SpendingInsights'
 import Reports from './Reports'
@@ -33,6 +34,9 @@ import {
   getBills,
   getSavingsPlans,
   getSavingsIntelligence,
+  getNetWorthOverview,
+  getDebtAccounts,
+  getFinancialIntelligence,
 } from './api/api'
 import {
   getDateKey,
@@ -61,6 +65,7 @@ function App() {
     setRecurringLoading(true)
     setBillsLoading(true)
     setSavingsIntelLoading(true)
+    setFinancialIntelLoading(true)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
@@ -83,6 +88,9 @@ function App() {
     setBillsSummary(null)
     setSavingsPlans([])
     setSavingsIntelligence(null)
+    setFinancialIntelligence(null)
+    setNetWorthData(null)
+    setDebtData(null)
     setLoading(false)
     setGoalsLoading(false)
     setBudgetsLoading(false)
@@ -90,6 +98,7 @@ function App() {
     setRecurringLoading(false)
     setBillsLoading(false)
     setSavingsIntelLoading(false)
+    setFinancialIntelLoading(false)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
@@ -233,6 +242,14 @@ function App() {
     Boolean(getToken() && getCurrentUser())
   )
 
+  // Phase 4: Financial Intelligence, Net Worth & Debt State
+  const [financialIntelligence, setFinancialIntelligence] = useState(null)
+  const [netWorthData, setNetWorthData] = useState(null)
+  const [debtData, setDebtData] = useState(null)
+  const [financialIntelLoading, setFinancialIntelLoading] = useState(() =>
+    Boolean(getToken() && getCurrentUser())
+  )
+
   // All-time totals
   const totalIncome = transactions
     .filter((item) => item.type === 'income')
@@ -302,6 +319,7 @@ function App() {
     { name: 'Bills & Subs', icon: '🧾' },
     { name: 'Budgets', icon: '◔' },
     { name: 'Savings Goals', icon: '◎' },
+    { name: 'Wealth & Debt', icon: '◆' },
     { name: 'Spending Insights', icon: '◷' },
     { name: 'Reports', icon: '▤' },
   ]
@@ -505,6 +523,27 @@ useEffect(() => {
       setTransactions(txData)
     } catch (error) {
       console.error('Refresh Savings Intelligence Error:', error)
+    }
+
+    await refreshBudgetAlerts()
+  }
+
+  const refreshFinancialIntelligence = async () => {
+    if (!getToken()) return
+
+    try {
+      const [fiData, nwRes, debtRes, txData] = await Promise.all([
+        getFinancialIntelligence(),
+        getNetWorthOverview(),
+        getDebtAccounts(),
+        getTransactions(),
+      ])
+      setFinancialIntelligence(fiData)
+      setNetWorthData(nwRes)
+      setDebtData(debtRes)
+      setTransactions(txData)
+    } catch (error) {
+      console.error('Refresh Financial Intelligence Error:', error)
     }
 
     await refreshBudgetAlerts()
@@ -752,6 +791,45 @@ useEffect(() => {
     }
 
     loadSavingsIntelligence()
+
+    return () => {
+      isActive = false
+    }
+  }, [currentUser])
+
+  // Load Phase 4 Financial Intelligence, Net Worth & Debts
+  useEffect(() => {
+    let isActive = true
+
+    if (!currentUser || !getToken()) {
+      return
+    }
+
+    const loadPhase4 = async () => {
+      setFinancialIntelLoading(true)
+
+      try {
+        const [fiRes, nwRes, debtRes] = await Promise.all([
+          getFinancialIntelligence(),
+          getNetWorthOverview(),
+          getDebtAccounts(),
+        ])
+
+        if (isActive) {
+          setFinancialIntelligence(fiRes)
+          setNetWorthData(nwRes)
+          setDebtData(debtRes)
+        }
+      } catch (error) {
+        console.error('Load Financial Intelligence Error:', error)
+      } finally {
+        if (isActive) {
+          setFinancialIntelLoading(false)
+        }
+      }
+    }
+
+    loadPhase4()
 
     return () => {
       isActive = false
@@ -1972,6 +2050,16 @@ useEffect(() => {
 
 {activePage === 'Savings Goals' && renderSavingsGoals()}
 
+{activePage === 'Wealth & Debt' && (
+  <FinancialIntelligence
+    intelligence={financialIntelligence}
+    netWorthData={netWorthData}
+    debtData={debtData}
+    loading={financialIntelLoading}
+    onRefreshAll={refreshFinancialIntelligence}
+  />
+)}
+
 {activePage === 'Spending Insights' && (
   <SpendingInsights transactions={transactions} />
 )}
@@ -1987,6 +2075,7 @@ useEffect(() => {
   'Bills & Subs',
   'Budgets',
   'Savings Goals',
+  'Wealth & Debt',
   'Spending Insights',
   'Reports'
 ].includes(activePage) && renderOtherPage()}
