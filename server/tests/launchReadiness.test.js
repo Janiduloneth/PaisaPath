@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 
 import app from '../app.js';
+import { sanitizeMongoMessage } from '../config/db.js';
 import User from '../models/User.js';
 import Transaction from '../models/Transaction.js';
 import { invokeApp, stubProperties } from './helpers/httpTestHelper.js';
@@ -72,12 +73,54 @@ describe('Phase 8 Launch Readiness — Health, Security Headers & Pagination', (
     assert.equal(res.status, 200);
     assert.equal(res.body.success, true);
     assert.equal(res.body.status, 'ok');
+    assert.equal(res.body.ready, false);
+    assert.equal(res.body.database, 'disconnected');
     assert.equal(res.body.timeZone, 'Asia/Colombo');
     assert.equal(typeof res.body.uptimeSeconds, 'number');
     assert.ok(res.headers['permissions-policy']);
     assert.ok(res.headers['content-security-policy']);
     assert.equal(res.headers['cross-origin-resource-policy'], 'same-site');
     assert.ok(res.headers['strict-transport-security']);
+  });
+
+  it('returns 503 on /api/health/ready when disconnected and 200 when connected', async () => {
+    const disconnected = await invokeApp(app, { url: '/api/health/ready' });
+    assert.equal(disconnected.status, 503);
+    assert.equal(disconnected.body.success, false);
+    assert.equal(disconnected.body.status, 'not_ready');
+    assert.equal(disconnected.body.ready, false);
+
+    const prevDescriptor = Object.getOwnPropertyDescriptor(
+      mongoose.connection,
+      'readyState'
+    );
+    Object.defineProperty(mongoose.connection, 'readyState', {
+      configurable: true,
+      get: () => 1,
+    });
+    try {
+      const connected = await invokeApp(app, { url: '/api/health/ready' });
+      assert.equal(connected.status, 200);
+      assert.equal(connected.body.success, true);
+      assert.equal(connected.body.status, 'ready');
+      assert.equal(connected.body.ready, true);
+      assert.equal(connected.body.database, 'connected');
+    } finally {
+      if (prevDescriptor) {
+        Object.defineProperty(mongoose.connection, 'readyState', prevDescriptor);
+      } else {
+        delete mongoose.connection.readyState;
+      }
+    }
+  });
+
+  it('redacts MongoDB connection credentials in sanitized error messages', () => {
+    const redacted = sanitizeMongoMessage(
+      'Failed to connect to mongodb+srv://dbuser:supersecret@cluster0.example.mongodb.net/paisapath'
+    );
+    assert.ok(!redacted.includes('supersecret'));
+    assert.ok(!redacted.includes('dbuser'));
+    assert.ok(redacted.includes('mongodb+srv://[REDACTED]@cluster0.example.mongodb.net/paisapath'));
   });
 
   it('supports optional transaction pagination while preserving backward compatibility', async () => {

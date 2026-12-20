@@ -113,18 +113,39 @@ app.use('/api/accounts', accountRoutes);
 app.use('/api/investments', investmentRoutes);
 
 // Health / Readiness Routes (never expose secrets or connection URIs)
-app.get('/api/health', (req, res) => {
+const getDatabaseState = () => {
   const readyStateMap = {
     0: 'disconnected',
     1: 'connected',
     2: 'connecting',
     3: 'disconnecting',
   };
-  const dbState = readyStateMap[mongoose.connection.readyState] || 'unknown';
+  return readyStateMap[mongoose.connection.readyState] || 'unknown';
+};
+
+app.get('/api/health', (req, res) => {
+  const dbState = getDatabaseState();
+  const isReady = dbState === 'connected';
 
   res.status(200).json({
     success: true,
     status: 'ok',
+    ready: isReady,
+    service: 'PaisaPath API',
+    uptimeSeconds: Math.round(process.uptime()),
+    database: dbState,
+    timeZone: 'Asia/Colombo',
+  });
+});
+
+app.get('/api/health/ready', (req, res) => {
+  const dbState = getDatabaseState();
+  const isReady = dbState === 'connected';
+
+  res.status(isReady ? 200 : 503).json({
+    success: isReady,
+    status: isReady ? 'ready' : 'not_ready',
+    ready: isReady,
     service: 'PaisaPath API',
     uptimeSeconds: Math.round(process.uptime()),
     database: dbState,

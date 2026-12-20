@@ -64,7 +64,7 @@
   4. **Manual Investment Portfolio Tracking** (`InvestmentHolding`, `/api/investments`) — Manual holdings valuation & unrealized gain/loss without inventing live market prices or executing brokerage orders.
 
 ### Phase 8 — Professional Product Launch (Completed)
-- **Completed:** *(committing now)*
+- **Completed:** (`76fec1e`, pushed to `origin/main`)
   1. **Advanced Security** — Hardened HTTP headers (`Permissions-Policy`, `Cross-Origin-Resource-Policy`, `Content-Security-Policy`, production `Strict-Transport-Security`), per-IP rate limiting on `/api/ai/query`, JWT auth & per-user ownership isolation across all routes.
   2. **Performance & Pagination** — Compound MongoDB query indexes on `Transaction` and `SavingsGoal`, backward-compatible optional pagination (`?page=&limit=`) on `GET /api/transactions`.
   3. **Accessibility** — Skip-to-main-content link, `#main-content` landmark, visible `:focus-visible` keyboard focus rings, touch-friendly mobile navigation.
@@ -72,28 +72,55 @@
 
 ---
 
-## Current Phase & Final Status
+## Production Setup & Operational Readiness Assessment
 
-- **Roadmap Status:** Phases 1 – 8 Implemented, Verified, and Pushed to `origin/main`
-- **Next Operational Steps (External / Production Environment):**
-  1. Whitelist production backend egress IP(s) in MongoDB Atlas Network Access and run live Atlas smoke tests against `/api/health`, auth, and core CRUD endpoints.
-  2. Run `npm audit` on `server` and `client` in an online environment to check transitive package advisories before public launch.
-  3. Configure production environment variables (`MONGO_URI`, `JWT_SECRET`, `CLIENT_URL`, `TRUST_PROXY=1`, `VITE_API_URL`, optional `AI_API_KEY`) and enable automated MongoDB Atlas Cloud Backups.
+### Completed Checks (PASSED)
+1. **Repository & Remote Sync:** Branch `main` verified clean and synchronized with `origin/main` at `76fec1e` prior to operational hardening (local Safe Auto Git tooling files preserved untouched).
+2. **Environment Variable Presence & Format Audit (Redacted — Zero Secrets Exposed):**
+   - `server/.env`: Present. `MONGO_URI` configured (`mongodb+srv://` scheme with database name and `retryWrites`), `PORT` configured (numeric), `JWT_SECRET` configured (128 chars, strong). Missing optional/production-only keys locally: `NODE_ENV`, `CLIENT_URL` (defaults to localhost in non-production), `TRUST_PROXY`, `AI_API_KEY` (optional; deterministic local AI works without it).
+   - `client/.env`: Not present locally (falls back to `http://localhost:5001` in `client/src/api/api.js`, matching `client/.env.example`). Must be set to production HTTPS API origin during production build (`VITE_API_URL`).
+3. **MongoDB Connection Handling, Health Probes & Graceful Shutdown Hardening:**
+   - `server/config/db.js`: Added explicit connection timeouts & pooling (`serverSelectionTimeoutMS: 10000`, `socketTimeoutMS: 45000`, `maxPoolSize: 10`), runtime `error`/`disconnected` listeners with credential redaction (`sanitizeMongoMessage`), and actionable non-secret hint on `MongooseServerSelectionError`.
+   - `server/server.js`: Added production startup guard requiring strong `JWT_SECRET` (32+ chars), production warning when `CLIENT_URL` is unset, and `SIGINT`/`SIGTERM` graceful HTTP + MongoDB shutdown.
+   - `server/app.js`: Enhanced `GET /api/health` with `ready` boolean and added `GET /api/health/ready` readiness probe returning `200` when connected and `503` when disconnected.
+4. **Dependency Vulnerability Audit (`npm audit`):**
+   - Backend production dependencies (`npm --prefix server audit --omit=dev`): **0 vulnerabilities**.
+   - Backend full audit (`npm --prefix server audit`): **2 moderate** vulnerabilities restricted exclusively to devDependency `nodemon` → `minimatch` (not bundled or installed in production with `--omit=dev`).
+   - Frontend dependencies (`npm --prefix client audit`): Remediated 2 devDependency advisories (`cross-spawn` critical, `minimatch` low) via non-breaking `npm --prefix client audit fix`; now **0 vulnerabilities** across both production and dev dependencies.
+5. **CI & Lockfile Compatibility (`.github/workflows/ci.yml`):**
+   - `server/package-lock.json` and `client/package-lock.json` are tracked in Git (`lockfileVersion: 3`) and synchronized with `package.json` for `npm ci`.
+   - Verified `engines` compatibility for `express@5.3.0`, `mongoose@9.13.1`, `vite@8.3.8`, `eslint@10.15.0`, and `react@19.3.1` with GitHub Actions `node-version: 22`.
+6. **Automated Verification Gate:**
+   - Backend Automated Tests (`npm --prefix server test`): **69 / 69 PASSED** (22 suites)
+   - Backend JS Syntax Checks (`node --check`): **PASSED**
+   - Frontend Automated Tests (`npm --prefix client test`): **2 / 2 PASSED** (1 suite)
+   - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
+   - Frontend Production Build (`npm --prefix client run build`): **PASSED**
 
----
+### Failed Checks
+- **Live MongoDB Atlas Connectivity (Read-Only Ping):** **FAILED** (`MongooseServerSelectionError`, `ReplicaSetNoPrimary`, TLS `SSL alert number 80` across all 3 cluster nodes after DNS SRV discovery succeeded).
+  - **Root Cause:** Current machine's outbound IP is not allowed in MongoDB Atlas **Network Access** IP Access List (Atlas terminates TLS handshake with alert 80 for non-whitelisted IPs).
 
-## Final Verification Results (Phase 8 Complete)
-
-- Backend Automated Tests (`npm --prefix server test`): **67 / 67 PASSED** (22 suites)
-- Backend JS Syntax Checks (`node --check`): **PASSED**
-- Frontend Automated Tests (`npm --prefix client test`): **2 / 2 PASSED** (1 suite)
-- Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
-- Frontend Production Build (`npm --prefix client run build`): **PASSED**
-- Live MongoDB Atlas Connectivity, Live Browser E2E, Online `npm audit`, & Cloud Host Smoke Tests: **NOT TESTED** (Atlas IP whitelist, Chrome DevTools, and online npm registry/cloud hosts unavailable in sandboxed local session)
+### Remaining Production Deployment & Operational Tasks
+1. **[BLOCKER — Next Action] MongoDB Atlas Network Access Configuration:**
+   - In MongoDB Atlas → **Security → Network Access**, add the current developer IP via **Add Current IP Address** (marked temporary / expiring) to verify live read-only ping and API smoke tests locally.
+   - For production deployment, allow **only** the backend host's static outbound IP(s) or use **VPC Peering / AWS/GCP/Azure Private Endpoint** — **never** leave `0.0.0.0/0` enabled permanently.
+2. **Live Backend & Atlas Smoke Verification:**
+   - Once IP is allowed, re-run read-only Atlas ping, verify `GET /api/health` and `GET /api/health/ready` (`200`), and run non-destructive smoke tests without touching real user data.
+3. **Production Hosting & Environment Provisioning:**
+   - Choose and provision frontend host (e.g., Vercel / Netlify / Cloudflare Pages) and backend host (e.g., Render / Railway / Fly.io / Cloud Run) with HTTPS enabled.
+   - Configure production backend env vars: `NODE_ENV=production`, `PORT`, `MONGO_URI`, `JWT_SECRET` (32+ random chars), `CLIENT_URL=https://<your-frontend-domain>`, `TRUST_PROXY=1`, optional `AI_API_KEY`.
+   - Configure production frontend build env var: `VITE_API_URL=https://<your-backend-domain>`.
+   - Note: Current auth/AI rate limiters use in-memory stores; suitable for single-instance deployment, and should move to a shared store (e.g., Redis) before scaling horizontally to multiple backend replicas.
+4. **MongoDB Atlas Backups & Monitoring:**
+   - Enable automated MongoDB Atlas Cloud Backups / Point-in-Time Recovery and uptime alerts on `GET /api/health/ready`.
+5. **UI/UX Redesign & Visual Audit (Explicitly Deferred):**
+   - Deferred until production infrastructure and Atlas connectivity are verified.
 
 ---
 
 ## Outstanding Blockers & External Requirements
 
-- **MongoDB Atlas IP Whitelist:** Local server start against Atlas requires current IP whitelisted in MongoDB Atlas Network Access. All backend automated tests run offline via isolated in-memory model stubs without touching real Atlas user data.
-- **External AI Provider Key (Phase 5):** No external AI API key is configured; Phase 5 AI assistant will support grounded server-side financial analysis with optional documented external LLM configuration via environment variables.
+- **MongoDB Atlas Network Access (Active Blocker):** Requires user access to MongoDB Atlas Console to allow current IP (temporarily for local verification) and later production backend static egress IP(s) / Private Endpoint.
+- **Production Hosting Accounts & Domains:** Requires user choice/credentials for frontend & backend hosting platforms and custom domains.
+- **External AI Provider Key (Optional):** `AI_API_KEY` is not set; PaisaPath AI currently operates cleanly in deterministic grounded server-side mode without external API credentials.
