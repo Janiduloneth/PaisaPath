@@ -111,9 +111,12 @@
      - Created `client/src/components/FinTechVisuals.jsx` with pure SVG visualizations (`HealthScoreGauge`, `CashFlowTrendChart`, `SpendingDonutChart`, `NetWorthHistoryChart`) + accessible `ConfirmDialog` (`role="alertdialog"`, Escape close) and floating `ToastBanner`.
      - Created `client/src/Settings.jsx` (**Profile & Settings** page) wired to real APIs: Change Password (`POST /api/auth/change-password`), Sign Out All Devices (`POST /api/auth/logout-all`), Preferred Display Currency (including `JPY`), Notification toggles & Default Reminder Lead Days (`0–30`), and Overview Dashboard Layout customization.
      - Added missing **Edit Account**, **Edit Debt Account**, and full **Edit Investment Holding** flows; integrated SVG charts into Dashboard Overview, Spending Insights, and Financial Intelligence; replaced native `window.confirm`/`window.alert` on Transaction & Goal deletion with `ConfirmDialog` + `ToastBanner`; converted secondary tabs (`Wealth & Debt`, `PaisaPath AI`, `Accounts & Portfolio`) to lazy on-tab-visit data loading.
-   - **Phase 3 — Final Verification:**
+   - **Phase 3 — Final Verification & Visual Browser QA (`0aae6cd` + UI polish commit):**
      - Executed an 18-step live HTTP full-stack integration suite against an isolated ephemeral local `mongod` + Express 5 + Vite 8 stack (zero touch to Atlas or real user data): **18 / 18 PASSED** (readiness, auth/weak-pw/login, transactions + real DB pagination, budget + live MongoDB partial-index alert persistence, goals/accounts/transfers/debts/investments/preferences/FI/AI, password change + session revocation + logout-all, CORS 403 rejection).
-     - Live Chrome DevTools visual browser walkthrough: **NOT TESTED** in this run because Chrome remote debugging (`DevToolsActivePort`) was not active on the host machine; responsive CSS breakpoints, off-canvas mobile drawer, and WCAG AA contrast were verified in code and production bundle build.
+     - Executed a complete **Visual Browser QA** in an isolated ephemeral headless Chrome instance (`Chrome/159.0.8154.110`, dedicated temporary profile, zero access to personal Chrome data) against the isolated local stack (`mongod` + Express `5059` + Vite `5179`) across **Desktop (`1440×900`)**, **Tablet (`768×1024`)**, and **Mobile (`375×812`)**:
+       - Inspected all 12 authenticated pages + Auth screen + `ConfirmDialog` modal + Notification Center + Mobile Off-Canvas Drawer (18 rendered PNG screenshots).
+       - Confirmed **0 console errors**, **0 uncaught page exceptions**, **0 failed network requests**, and **0px horizontal overflow** across Desktop, Tablet, and Mobile viewports.
+       - Identified & fixed 5 visual polish defects: (1) compacted desktop `.sidebar` vertical spacing (`profileBottom: 882px <= 900px`) + dark-mint custom scrollbar styling, (2) kept `.profile .avatar` strictly circular with single-line ellipsis truncation for long email addresses, (3) removed duplicate legacy CSS `Monthly Financial Trends` chart from `SpendingInsights.jsx` (retaining SVG `CashFlowTrendChart` + `SpendingDonutChart`), (4) fixed stretched `Financial Calendar: Asia/Colombo` badge width in `Settings`, and (5) unified `Bills & Subs` icon (`▣`) with the monochrome geometric icon set across sidebar and quick actions.
 
 ### Final Pre-Deployment Quality Gate Results (Offline Automated vs. Live)
 - **Offline Automated Checks (Executed & PASSED):**
@@ -121,15 +124,15 @@
   - Backend JS syntax checks (`node --check`): **PASSED**
   - Frontend automated tests (`npm --prefix client test`): **4 / 4 PASSED** (2 suites)
   - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
-  - Frontend production build (`npm --prefix client run build`): **PASSED** (10 lazy-split chunks, entry `288.70 kB` / `86.21 kB` gzip)
+  - Frontend production build (`npm --prefix client run build`): **PASSED** (10 lazy-split chunks, entry `288.70 kB` / `86.20 kB` gzip)
   - Backend production dependency audit (`npm --prefix server audit --omit=dev`): **0 vulnerabilities**
   - Backend full dependency audit (`npm --prefix server audit`): **2 moderate** (dev-only `nodemon` → `minimatch`, excluded from production)
   - Frontend dependency audit (`npm --prefix client audit`): **0 vulnerabilities**
-- **Isolated Local Live Integration Checks (Executed & PASSED — Zero Atlas Impact):**
+- **Isolated Local Live Integration & Browser Checks (Executed & PASSED — Zero Atlas Impact):**
   - Ephemeral `mongod` 15-model `syncIndexes()` (55 indexes) + `mongodump`/`mongorestore` drill: **PASSED**
   - Ephemeral full-stack HTTP E2E integration (18 checks across Express + MongoDB + Vite): **18 / 18 PASSED**
-- **Live External / Browser Checks (NOT YET RUN / Awaiting User):**
-  - Interactive Chrome DevTools desktop/tablet/mobile visual inspection: **NOT TESTED** (Chrome remote debugging not enabled locally; user can inspect visually via `npm --prefix client run dev`)
+  - Ephemeral headless Chrome Visual Browser QA (all 12 pages + Auth + Modal + Drawer across `1440×900`, `768×1024`, `375×812`; 0 console/network/overflow errors): **PASSED**
+- **Live External / Deployment Checks (NOT YET RUN / Awaiting User):**
   - Production hosting deployment & live HTTPS smoke tests: **NOT YET DEPLOYED** (explicitly paused per user instruction)
   - Credential rotation (`MONGO_URI` & `JWT_SECRET`): **REQUIRES USER ACTION** (see `SECURITY.md`)
 

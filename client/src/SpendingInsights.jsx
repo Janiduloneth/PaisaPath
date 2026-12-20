@@ -92,13 +92,6 @@ function SpendingInsights({ transactions = [], loading = false, loadError = '' }
     }
   }, [transactions])
 
-  const maxMonthlyValue = Math.max(
-    ...analytics.months.map(
-      (month) => Math.max(month.income, month.expenses)
-    ),
-    1
-  )
-
   return (
     <section className="spending-insights-page">
 
@@ -166,55 +159,6 @@ function SpendingInsights({ transactions = [], loading = false, loadError = '' }
           <p>Of this month's income</p>
         </div>
 
-      </div>
-
-      {/* Monthly Trends */}
-      <div className="insights-panel">
-        <div className="insights-panel-heading">
-          <div>
-            <h3>Monthly Financial Trends</h3>
-            <p>Income and expenses over the last six months.</p>
-          </div>
-        </div>
-
-        <div className="monthly-trend-chart">
-          {analytics.months.map((month) => {
-            const incomeHeight =
-              (month.income / maxMonthlyValue) * 100
-
-            const expenseHeight =
-              (month.expenses / maxMonthlyValue) * 100
-
-            return (
-              <div className="trend-month" key={month.key}>
-                <div className="trend-bars">
-                  <div
-                    className="trend-bar income-bar"
-                    style={{
-                      height: `${Math.max(incomeHeight, month.income > 0 ? 3 : 0)}%`,
-                    }}
-                    title={`Income: Rs. ${formatAmount(month.income)}`}
-                  />
-
-                  <div
-                    className="trend-bar expense-bar"
-                    style={{
-                      height: `${Math.max(expenseHeight, month.expenses > 0 ? 3 : 0)}%`,
-                    }}
-                    title={`Expenses: Rs. ${formatAmount(month.expenses)}`}
-                  />
-                </div>
-
-                <span>{month.label}</span>
-              </div>
-            )
-          })}
-        </div>
-
-        <div className="trend-legend">
-          <span><i className="legend-income" /> Income</span>
-          <span><i className="legend-expense" /> Expenses</span>
-        </div>
       </div>
 
       {/* Category Breakdown */}

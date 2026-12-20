@@ -396,7 +396,7 @@ function App() {
     { name: 'Overview', icon: '▦' },
     { name: 'Transactions', icon: '↔' },
     { name: 'Recurring', icon: '↻' },
-    { name: 'Bills & Subs', icon: '🧾' },
+    { name: 'Bills & Subs', icon: '▣' },
     { name: 'Budgets', icon: '◔' },
     { name: 'Savings Goals', icon: '◎' },
     { name: 'Wealth & Debt', icon: '◆' },
@@ -1554,7 +1554,7 @@ useEffect(() => {
             className="quick-action-btn"
             onClick={() => setActivePage('Bills & Subs')}
           >
-            🧾 Bills & Subs
+            ▣ Bills & Subs
           </button>
           <button
             type="button"
