@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import Auth from './Auth'
+import Budgets from './Budgets'
 import SpendingInsights from './SpendingInsights'
 import Reports from './Reports'
 import {
@@ -17,6 +18,7 @@ import {
   addSavingsGoal,
   updateSavingsGoal,
   deleteSavingsGoal,
+  getBudgets,
 } from './api/api'
 import {
   getDateKey,
@@ -40,8 +42,10 @@ function App() {
   const handleAuthSuccess = () => {
     setLoading(true)
     setGoalsLoading(true)
+    setBudgetsLoading(true)
     setTransactionLoadError('')
     setGoalsLoadError('')
+    setBudgetsLoadError('')
     setCurrentUser(getCurrentUser())
   }
 
@@ -49,10 +53,13 @@ function App() {
     setCurrentUser(null)
     setTransactions([])
     setSavingsGoals([])
+    setBudgets([])
     setLoading(false)
     setGoalsLoading(false)
+    setBudgetsLoading(false)
     setTransactionLoadError('')
     setGoalsLoadError('')
+    setBudgetsLoadError('')
     setShowProfileMenu(false)
     setShowForm(false)
     setEditingId(null)
@@ -150,7 +157,14 @@ function App() {
     Boolean(getToken() && getCurrentUser())
   )
   const [transactionLoadError, setTransactionLoadError] = useState('')
-const [goalsLoadError, setGoalsLoadError] = useState('')
+  const [goalsLoadError, setGoalsLoadError] = useState('')
+
+  // Budgets State
+  const [budgets, setBudgets] = useState([])
+  const [budgetsLoading, setBudgetsLoading] = useState(() =>
+    Boolean(getToken() && getCurrentUser())
+  )
+  const [budgetsLoadError, setBudgetsLoadError] = useState('')
 
   // All-time totals
   const totalIncome = transactions
@@ -217,6 +231,7 @@ const [goalsLoadError, setGoalsLoadError] = useState('')
   const menu = [
     { name: 'Overview', icon: '▦' },
     { name: 'Transactions', icon: '↔' },
+    { name: 'Budgets', icon: '◔' },
     { name: 'Savings Goals', icon: '◎' },
     { name: 'Spending Insights', icon: '◷' },
     { name: 'Reports', icon: '▤' },
@@ -332,6 +347,56 @@ useEffect(() => {
     isActive = false
   }
 }, [currentUser])
+
+  const refreshBudgets = async () => {
+    if (!getToken()) return
+
+    setBudgetsLoadError('')
+    try {
+      const data = await getBudgets()
+      setBudgets(data)
+    } catch (error) {
+      setBudgetsLoadError(error.message || 'Failed to load budgets.')
+    }
+  }
+
+  // Load Budgets
+  useEffect(() => {
+    let isActive = true
+
+    if (!currentUser || !getToken()) {
+      return
+    }
+
+    const loadBudgets = async () => {
+      setBudgetsLoading(true)
+      setBudgetsLoadError('')
+
+      try {
+        const data = await getBudgets()
+
+        if (isActive) {
+          setBudgets(data)
+        }
+      } catch (error) {
+        if (isActive) {
+          setBudgetsLoadError(
+            error.message || 'Failed to load budgets.'
+          )
+        }
+      } finally {
+        if (isActive) {
+          setBudgetsLoading(false)
+        }
+      }
+    }
+
+    loadBudgets()
+
+    return () => {
+      isActive = false
+    }
+  }, [currentUser])
 
   // Transaction Form Change
   const handleFormChange = (e) => {
@@ -583,6 +648,7 @@ useEffect(() => {
 
       const updatedTransactions = await getTransactions()
       setTransactions(updatedTransactions)
+      await refreshBudgets()
 
       setFormData({
         name: '',
@@ -632,6 +698,7 @@ useEffect(() => {
 
       const updatedTransactions = await getTransactions()
       setTransactions(updatedTransactions)
+      await refreshBudgets()
     } catch (error) {
       console.error('Delete Transaction Error:', error)
       alert(error.message || 'Failed to delete transaction.')
@@ -1487,6 +1554,16 @@ useEffect(() => {
 
 {activePage === 'Transactions' && renderTransactions()}
 
+{activePage === 'Budgets' && (
+  <Budgets
+    budgets={budgets}
+    transactions={transactions}
+    loading={budgetsLoading}
+    loadError={budgetsLoadError}
+    onRefreshBudgets={refreshBudgets}
+  />
+)}
+
 {activePage === 'Savings Goals' && renderSavingsGoals()}
 
 {activePage === 'Spending Insights' && (
@@ -1500,6 +1577,7 @@ useEffect(() => {
 {![
   'Overview',
   'Transactions',
+  'Budgets',
   'Savings Goals',
   'Spending Insights',
   'Reports'

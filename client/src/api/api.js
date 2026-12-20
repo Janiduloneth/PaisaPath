@@ -231,3 +231,42 @@ export const deleteSavingsGoal = async (id) => {
     method: 'DELETE',
   });
 };
+
+// ======================================
+// BUDGETS API
+// ======================================
+
+// Get All Budgets (optional period: 'monthly' | 'weekly')
+export const getBudgets = async (period = '') => {
+  const query = period ? `?period=${encodeURIComponent(period)}` : '';
+  const data = await apiRequest(`/api/budgets${query}`);
+
+  return Array.isArray(data.data) ? data.data : [];
+};
+
+// Create Budget
+export const addBudget = async (budget) => {
+  const data = await apiRequest('/api/budgets', {
+    method: 'POST',
+    body: JSON.stringify(budget),
+  });
+
+  return data.data;
+};
+
+// Update Budget
+export const updateBudget = async (id, budget) => {
+  const data = await apiRequest(`/api/budgets/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(budget),
+  });
+
+  return data.data;
+};
+
+// Delete Budget
+export const deleteBudget = async (id) => {
+  return await apiRequest(`/api/budgets/${id}`, {
+    method: 'DELETE',
+  });
+};

@@ -4,6 +4,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 export const TRANSACTION_TYPES = Object.freeze(['income', 'expense', 'saving']);
+export const BUDGET_PERIODS = Object.freeze(['monthly', 'weekly']);
+export const BUDGET_SCOPES = Object.freeze(['overall', 'category']);
 
 export const MAX_AMOUNT = 1_000_000_000_000; // 1 trillion upper safety bound
 const MIN_YEAR = 1900;
@@ -184,6 +186,42 @@ export const parseTransactionType = (value) => {
   if (!TRANSACTION_TYPES.includes(normalized)) {
     return {
       error: 'Transaction type must be income, expense, or saving.',
+    };
+  }
+
+  return { value: normalized };
+};
+
+export const parseBudgetPeriod = (value) => {
+  if (typeof value !== 'string') {
+    return {
+      error: 'Budget period must be monthly or weekly.',
+    };
+  }
+
+  const normalized = value.trim().toLowerCase();
+
+  if (!BUDGET_PERIODS.includes(normalized)) {
+    return {
+      error: 'Budget period must be monthly or weekly.',
+    };
+  }
+
+  return { value: normalized };
+};
+
+export const parseBudgetScope = (value) => {
+  if (typeof value !== 'string') {
+    return {
+      error: 'Budget scope must be overall or category.',
+    };
+  }
+
+  const normalized = value.trim().toLowerCase();
+
+  if (!BUDGET_SCOPES.includes(normalized)) {
+    return {
+      error: 'Budget scope must be overall or category.',
     };
   }
 

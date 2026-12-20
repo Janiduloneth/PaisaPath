@@ -144,3 +144,29 @@ export const compareDatesDesc = (a, b) => {
 
   return (Number.isFinite(timeB) ? timeB : 0) - (Number.isFinite(timeA) ? timeA : 0);
 };
+
+// Get the Monday–Sunday week date keys (YYYY-MM-DD) in the configured timezone
+export const getWeekRange = (
+  referenceDate = new Date(),
+  timeZone = DEFAULT_TIME_ZONE
+) => {
+  const todayKey = getDateKey(referenceDate, timeZone);
+  if (!todayKey) return { startDate: '', endDate: '' };
+
+  const [year, month, day] = todayKey.split('-').map(Number);
+  const anchorUtc = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  const dayOfWeek = anchorUtc.getUTCDay();
+  const daysSinceMonday = (dayOfWeek + 6) % 7;
+
+  const mondayUtc = new Date(
+    Date.UTC(year, month - 1, day - daysSinceMonday, 12, 0, 0)
+  );
+  const sundayUtc = new Date(
+    Date.UTC(year, month - 1, day - daysSinceMonday + 6, 12, 0, 0)
+  );
+
+  return {
+    startDate: getDateKey(mondayUtc, timeZone),
+    endDate: getDateKey(sundayUtc, timeZone),
+  };
+};

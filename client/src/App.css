@@ -2256,3 +2256,341 @@ button {
     font-size: 12px;
   }
 }
+
+/* =========================================
+   PAISAPATH - SMART BUDGET MANAGEMENT
+========================================= */
+
+.budgets-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  color: #e8eee9;
+}
+
+.budgets-main-panel {
+  width: 100%;
+}
+
+.budgets-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.budget-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: #111a14;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.budget-filter-tab {
+  padding: 7px 14px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  transition: 0.2s ease;
+}
+
+.budget-filter-tab:hover {
+  color: var(--text);
+}
+
+.budget-filter-tab.active {
+  background: #24382a;
+  color: var(--green);
+}
+
+.budgets-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.budget-summary-card {
+  min-width: 0;
+  padding: 18px 20px;
+  background: #141d17;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.budget-summary-card span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.budget-summary-card h3 {
+  color: var(--green);
+  font-size: 22px;
+  margin: 10px 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.budget-summary-card p {
+  color: #829087;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.budget-form {
+  margin-bottom: 24px;
+}
+
+.budget-form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.budget-cancel-button {
+  padding: 11px 18px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  transition: 0.2s ease;
+}
+
+.budget-cancel-button:hover {
+  background: #24382a;
+  color: var(--text);
+}
+
+.budget-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.budget-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.budget-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px;
+  background: #141d17;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  min-width: 0;
+}
+
+.budget-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.budget-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.budget-card-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #223c2c;
+  color: var(--green);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.budget-card-title-group h4 {
+  font-size: 16px;
+  font-weight: 700;
+  color: #f0f5f1;
+  margin-bottom: 3px;
+  overflow-wrap: anywhere;
+}
+
+.budget-card-subtitle {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.budget-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.budget-period-badge,
+.budget-status-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.budget-period-badge.monthly {
+  background: #223c2c;
+  color: var(--green);
+}
+
+.budget-period-badge.weekly {
+  background: #26364d;
+  color: #93c5fd;
+}
+
+.budget-status-badge.healthy {
+  background: rgba(142, 219, 165, 0.14);
+  color: #8edba5;
+}
+
+.budget-status-badge.near {
+  background: rgba(233, 170, 112, 0.16);
+  color: #e9aa70;
+}
+
+.budget-status-badge.over {
+  background: rgba(255, 133, 133, 0.16);
+  color: var(--danger);
+}
+
+.budget-progress-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.budget-progress-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.budget-progress-header strong {
+  color: var(--text);
+}
+
+.budget-progress-track {
+  height: 9px;
+}
+
+.budget-fill-healthy {
+  background: linear-gradient(90deg, #38a878, #8edba5);
+}
+
+.budget-fill-near {
+  background: linear-gradient(90deg, #d9823b, #e9aa70);
+}
+
+.budget-fill-over {
+  background: linear-gradient(90deg, #dc4444, #ff8585);
+}
+
+.budget-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  background: #101713;
+  border: 1px solid #222e27;
+  border-radius: 10px;
+}
+
+.budget-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.budget-metric span {
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.budget-metric strong {
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.budget-value-healthy {
+  color: var(--green) !important;
+}
+
+.budget-value-over {
+  color: var(--danger) !important;
+}
+
+.budget-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #233028;
+}
+
+.budget-date-range {
+  color: #7f8d84;
+  font-size: 11px;
+}
+
+@media (max-width: 1100px) {
+  .budgets-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .budget-cards-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .budgets-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .budget-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .budgets-header-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .budget-card {
+    padding: 16px;
+  }
+}
