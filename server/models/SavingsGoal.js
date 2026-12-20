@@ -42,6 +42,19 @@ const savingsGoalSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+
+    // Optional Phase 7 long-term planning metadata (backward-compatible)
+    priority: {
+      type: String,
+      enum: ['low', 'medium', 'high'],
+      default: 'medium',
+    },
+
+    horizon: {
+      type: String,
+      enum: ['short_term', 'medium_term', 'long_term'],
+      default: 'medium_term',
+    },
   },
   { timestamps: true }
 );

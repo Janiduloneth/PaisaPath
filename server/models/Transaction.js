@@ -54,6 +54,30 @@ const transactionSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+
+    // Optional Phase 7 multi-account & multi-currency metadata (backward-compatible)
+    account: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Account',
+      default: null,
+    },
+
+    currency: {
+      type: String,
+      default: 'LKR',
+      uppercase: true,
+      trim: true,
+    },
+
+    originalAmount: {
+      type: Number,
+      default: null,
+    },
+
+    exchangeRateToBase: {
+      type: Number,
+      default: 1,
+    },
   },
   {
     timestamps: true,

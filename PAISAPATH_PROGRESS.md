@@ -51,25 +51,31 @@
   3. **AI Safety** — Per-user isolation verified, refuses unauthorized automatic transfers, never invents numbers, documents optional server-side `AI_API_KEY` in `server/.env.example`.
 
 ### Phase 6 — PaisaPath Companion (Completed)
+- **Completed:** (`05ed65b`, pushed to `origin/main`)
+  1. **Unified Smart Notification Center & Preferences** (`/api/preferences`, `NotificationCenter.jsx`) — Unifies Budget Alerts, Goal Milestones, and Financial Reminders with persisted user preferences.
+  2. **Financial Reminders** (`financialReminderService.js`) — Deduplicated reminders for upcoming/overdue bills, subscriptions, and approaching goal target dates.
+  3. **Personalized Dashboard & Mobile UX** — User-configurable Overview sections, Quick Actions bar, Upcoming Reminders summary, and touch-friendly slide-out mobile navigation drawer.
+
+### Phase 7 — Advanced Finance (Completed)
 - **Completed:** *(committing now)*
-  1. **Unified Smart Notification Center & Preferences** (`/api/preferences`, `NotificationCenter.jsx`) — Unifies Budget Alerts, Goal Milestones, and Financial Reminders with persisted user preferences (`budgetAlerts`, `goalMilestones`, `billReminders`, `defaultReminderDaysBefore`).
-  2. **Financial Reminders** (`financialReminderService.js`) — Deduplicated reminders for upcoming/overdue bills, subscriptions, and approaching goal target dates, honoring user preferences and auto-cleaning stale reminders.
-  3. **Personalized Dashboard** — User-configurable Overview sections persisted in MongoDB (`dashboardSections`), Quick Actions bar, and Upcoming Payment Reminders summary widget.
-  4. **Mobile-Friendly Experience** — Touch-friendly (`min-height: 44px`) slide-out mobile navigation drawer with backdrop overlay, responsive tables and controls, and 2 new automated backend tests.
+  1. **Multiple Accounts & Double-Count-Proof Transfers** (`Account`, `AccountTransfer`, `/api/accounts`) — Supports cash, bank, digital wallet, credit, and investment accounts with native per-currency balance summaries and transfers excluded from income/expense totals to prevent double-counting.
+  2. **Multiple Currencies** (`currencyUtils.js`) — Supports LKR, USD, EUR, GBP, INR, AUD, SGD, and zero-decimal JPY with explicit exchange-rate conversions clearly marked as estimates (`isConvertedEstimate`).
+  3. **Financial Goal Planning** — Extended `SavingsGoal` with optional `priority` (`low | medium | high`) and `horizon` (`short_term | medium_term | long_term`) planning metadata and prioritized Goal Planner view.
+  4. **Manual Investment Portfolio Tracking** (`InvestmentHolding`, `/api/investments`) — Manual asset holdings with cost basis and user-supplied valuation gain/loss (never fabricates live market prices or executes trades), frontend `Accounts & Portfolio` page, and 4 automated backend tests.
 
 ---
 
 ## Current Phase & Active Task
 
-- **Current Phase:** Phase 7 — Advanced Finance
-- **Active Task:** Multiple Accounts (with double-count-proof transfers), Multiple Currencies (decimal handling & conversion transparency), Long-Term Financial Goal Planning, and Manual Investment Portfolio Tracking
-- **Next Phase After Current:** Phase 8 — Professional Product Launch
+- **Current Phase:** Phase 8 — Professional Product Launch
+- **Active Task:** Security hardening, health check & pagination, accessibility improvements, GitHub Actions CI, frontend & backend test coverage, complete README/API/Architecture/Deployment documentation, and final release audit
+- **Next Phase After Current:** Final Production Readiness Release Report
 
 ---
 
-## Latest Verification Baseline (Phase 6 Complete — PaisaPath Companion)
+## Latest Verification Baseline (Phase 7 Complete — Advanced Finance)
 
-- Backend Automated Tests (`npm --prefix server test`): **61 / 61 PASSED** (19 suites)
+- Backend Automated Tests (`npm --prefix server test`): **65 / 65 PASSED** (21 suites)
 - Backend JS Syntax Checks (`node --check`): **PASSED**
 - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
 - Frontend Production Build (`npm --prefix client run build`): **PASSED**

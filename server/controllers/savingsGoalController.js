@@ -12,6 +12,8 @@ import {
 } from '../utils/validation.js';
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const GOAL_PRIORITIES = Object.freeze(['low', 'medium', 'high']);
+const GOAL_HORIZONS = Object.freeze(['short_term', 'medium_term', 'long_term']);
 
 // Create a savings goal
 export const createSavingsGoal = async (req, res) => {
@@ -30,6 +32,8 @@ export const createSavingsGoal = async (req, res) => {
       targetDate,
       category,
       description,
+      priority,
+      horizon,
     } = req.body;
 
     const parsedName = parseRequiredString(name, 'Goal name', {
@@ -104,6 +108,28 @@ export const createSavingsGoal = async (req, res) => {
       });
     }
 
+    const normalizedPriority =
+      typeof priority === 'string' && priority.trim()
+        ? priority.trim().toLowerCase()
+        : 'medium';
+    if (!GOAL_PRIORITIES.includes(normalizedPriority)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Goal priority must be low, medium, or high.',
+      });
+    }
+
+    const normalizedHorizon =
+      typeof horizon === 'string' && horizon.trim()
+        ? horizon.trim().toLowerCase()
+        : 'medium_term';
+    if (!GOAL_HORIZONS.includes(normalizedHorizon)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Goal horizon must be short_term, medium_term, or long_term.',
+      });
+    }
+
     const goal = await SavingsGoal.create({
       user: req.user._id,
       name: parsedName.value,
@@ -112,6 +138,8 @@ export const createSavingsGoal = async (req, res) => {
       targetDate: parsedTargetDate.value,
       category: parsedCategory.value,
       description: parsedDescription.value,
+      priority: normalizedPriority,
+      horizon: normalizedHorizon,
     });
 
     try {
@@ -305,6 +333,34 @@ export const updateSavingsGoal = async (req, res) => {
         });
       }
       updateFields.description = parsedDescription.value;
+    }
+
+    if (hasOwn(req.body, 'priority')) {
+      const normalized =
+        typeof req.body.priority === 'string'
+          ? req.body.priority.trim().toLowerCase()
+          : '';
+      if (!GOAL_PRIORITIES.includes(normalized)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Goal priority must be low, medium, or high.',
+        });
+      }
+      updateFields.priority = normalized;
+    }
+
+    if (hasOwn(req.body, 'horizon')) {
+      const normalized =
+        typeof req.body.horizon === 'string'
+          ? req.body.horizon.trim().toLowerCase()
+          : '';
+      if (!GOAL_HORIZONS.includes(normalized)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Goal horizon must be short_term, medium_term, or long_term.',
+        });
+      }
+      updateFields.horizon = normalized;
     }
 
     if (Object.keys(updateFields).length === 0) {

@@ -1,0 +1,904 @@
+import { useState } from 'react'
+import {
+  addAccount,
+  transferAccounts,
+  deleteAccount,
+  addHolding,
+  updateHolding,
+  deleteHolding,
+} from './api/api'
+import { formatDisplayDate } from './utils/dateUtils'
+
+const CURRENCY_SYMBOLS = {
+  LKR: 'Rs.',
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+  INR: '₹',
+  AUD: 'A$',
+  SGD: 'S$',
+  JPY: '¥',
+}
+
+const formatCurrency = (amount, code = 'LKR') => {
+  const decimals = code === 'JPY' ? 0 : 2
+  const symbol = CURRENCY_SYMBOLS[code] || `${code} `
+  return `${symbol} ${Number(amount || 0).toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: decimals,
+  })}`
+}
+
+function AdvancedFinance({
+  accountsData = null,
+  portfolioData = null,
+  goals = [],
+  loading = false,
+  onRefreshAll,
+}) {
+  const [tab, setTab] = useState('accounts')
+  const [notice, setNotice] = useState('')
+
+  // Account form
+  const [showAccForm, setShowAccForm] = useState(false)
+  const [accForm, setAccForm] = useState({
+    name: '',
+    accountType: 'bank',
+    currency: 'LKR',
+    balance: '',
+    institution: '',
+    notes: '',
+  })
+  const [accError, setAccError] = useState('')
+  const [accSaving, setAccSaving] = useState(false)
+
+  // Transfer form
+  const [showTransferForm, setShowTransferForm] = useState(false)
+  const [transferForm, setTransferForm] = useState({
+    fromAccountId: '',
+    toAccountId: '',
+    amount: '',
+    exchangeRate: '',
+    notes: '',
+  })
+  const [transferError, setTransferError] = useState('')
+  const [transferSaving, setTransferSaving] = useState(false)
+
+  // Investment holding form
+  const [showHoldingForm, setShowHoldingForm] = useState(false)
+  const [holdingForm, setHoldingForm] = useState({
+    name: '',
+    symbol: '',
+    assetClass: 'stock',
+    quantity: '',
+    averageCost: '',
+    currentPrice: '',
+    currency: 'LKR',
+    notes: '',
+  })
+  const [holdingError, setHoldingError] = useState('')
+  const [holdingSaving, setHoldingSaving] = useState(false)
+  const [updatingPriceId, setUpdatingPriceId] = useState(null)
+  const [newPriceValue, setNewPriceValue] = useState('')
+
+  const accounts = accountsData?.data || []
+  const transfers = accountsData?.transfers || []
+  const balancesByCurrency = accountsData?.summary?.balancesByCurrency || {}
+
+  const holdings = portfolioData?.data || []
+  const summaryByCurrency = portfolioData?.summaryByCurrency || {}
+
+  const accountNameMap = new Map(accounts.map((a) => [String(a._id), a.name]))
+
+  const selectedFrom = accounts.find((a) => a._id === transferForm.fromAccountId)
+  const selectedTo = accounts.find((a) => a._id === transferForm.toAccountId)
+  const needsExchangeRate =
+    selectedFrom && selectedTo && selectedFrom.currency !== selectedTo.currency
+
+  const handleCreateAccount = async (event) => {
+    event.preventDefault()
+    setAccError('')
+    setNotice('')
+
+    if (!accForm.name.trim()) {
+      setAccError('Please enter an account name.')
+      return
+    }
+
+    try {
+      setAccSaving(true)
+      await addAccount({
+        name: accForm.name.trim(),
+        accountType: accForm.accountType,
+        currency: accForm.currency,
+        balance: Number(accForm.balance || 0),
+        institution: accForm.institution.trim(),
+        notes: accForm.notes.trim(),
+      })
+      setNotice('Account added successfully.')
+      setShowAccForm(false)
+      setAccForm({
+        name: '',
+        accountType: 'bank',
+        currency: 'LKR',
+        balance: '',
+        institution: '',
+        notes: '',
+      })
+      if (onRefreshAll) await onRefreshAll()
+    } catch (error) {
+      setAccError(error.message || 'Failed to add account.')
+    } finally {
+      setAccSaving(false)
+    }
+  }
+
+  const handleTransferSubmit = async (event) => {
+    event.preventDefault()
+    setTransferError('')
+    setNotice('')
+
+    if (!transferForm.fromAccountId || !transferForm.toAccountId) {
+      setTransferError('Select both source and destination accounts.')
+      return
+    }
+
+    try {
+      setTransferSaving(true)
+      const res = await transferAccounts({
+        fromAccountId: transferForm.fromAccountId,
+        toAccountId: transferForm.toAccountId,
+        amount: Number(transferForm.amount),
+        ...(needsExchangeRate
+          ? { exchangeRate: Number(transferForm.exchangeRate) }
+          : {}),
+        notes: transferForm.notes.trim(),
+      })
+      setNotice(res.message || 'Transfer recorded cleanly.')
+      setShowTransferForm(false)
+      setTransferForm({
+        fromAccountId: '',
+        toAccountId: '',
+        amount: '',
+        exchangeRate: '',
+        notes: '',
+      })
+      if (onRefreshAll) await onRefreshAll()
+    } catch (error) {
+      setTransferError(error.message || 'Failed to record transfer.')
+    } finally {
+      setTransferSaving(false)
+    }
+  }
+
+  const handleDeleteAccount = async (acc) => {
+    if (!window.confirm(`Delete account "${acc.name}"?`)) return
+    try {
+      await deleteAccount(acc._id)
+      setNotice(`Account "${acc.name}" deleted.`)
+      if (onRefreshAll) await onRefreshAll()
+    } catch (error) {
+      alert(error.message || 'Failed to delete account.')
+    }
+  }
+
+  const handleCreateHolding = async (event) => {
+    event.preventDefault()
+    setHoldingError('')
+    setNotice('')
+
+    if (!holdingForm.name.trim() || !holdingForm.quantity) {
+      setHoldingError('Please enter holding name and quantity.')
+      return
+    }
+
+    try {
+      setHoldingSaving(true)
+      await addHolding({
+        name: holdingForm.name.trim(),
+        symbol: holdingForm.symbol.trim(),
+        assetClass: holdingForm.assetClass,
+        quantity: Number(holdingForm.quantity),
+        averageCost: Number(holdingForm.averageCost || 0),
+        currentPrice:
+          holdingForm.currentPrice !== ''
+            ? Number(holdingForm.currentPrice)
+            : null,
+        currency: holdingForm.currency,
+        notes: holdingForm.notes.trim(),
+      })
+      setNotice('Manual holding recorded.')
+      setShowHoldingForm(false)
+      setHoldingForm({
+        name: '',
+        symbol: '',
+        assetClass: 'stock',
+        quantity: '',
+        averageCost: '',
+        currentPrice: '',
+        currency: 'LKR',
+        notes: '',
+      })
+      if (onRefreshAll) await onRefreshAll()
+    } catch (error) {
+      setHoldingError(error.message || 'Failed to add holding.')
+    } finally {
+      setHoldingSaving(false)
+    }
+  }
+
+  const handleSaveManualPrice = async (holding) => {
+    try {
+      await updateHolding(holding._id, {
+        currentPrice: newPriceValue === '' ? null : Number(newPriceValue),
+      })
+      setNotice(`Manual price updated for "${holding.name}".`)
+      setUpdatingPriceId(null)
+      setNewPriceValue('')
+      if (onRefreshAll) await onRefreshAll()
+    } catch (error) {
+      alert(error.message || 'Failed to update valuation price.')
+    }
+  }
+
+  const handleDeleteHolding = async (holding) => {
+    if (!window.confirm(`Delete holding "${holding.name}"?`)) return
+    try {
+      await deleteHolding(holding._id)
+      setNotice(`Holding "${holding.name}" deleted.`)
+      if (onRefreshAll) await onRefreshAll()
+    } catch (error) {
+      alert(error.message || 'Failed to delete holding.')
+    }
+  }
+
+  const priorityOrder = { high: 1, medium: 2, low: 3 }
+  const prioritizedGoals = [...goals].sort(
+    (a, b) =>
+      (priorityOrder[a.priority || 'medium'] || 2) -
+      (priorityOrder[b.priority || 'medium'] || 2)
+  )
+
+  return (
+    <section className="budgets-page">
+      <div className="panel budgets-main-panel">
+        <div className="panel-heading">
+          <div>
+            <h3>Accounts, Currencies & Portfolio</h3>
+            <p>
+              Manage multiple cash/bank/wallet accounts with double-count-proof transfers, multi-currency balances, manual investment tracking, and long-term goal priorities.
+            </p>
+          </div>
+
+          <div className="budget-filter-group" role="tablist" aria-label="Advanced finance tabs">
+            {[
+              { key: 'accounts', label: 'Accounts & Transfers' },
+              { key: 'portfolio', label: 'Investments' },
+              { key: 'planner', label: 'Goal Planner' },
+            ].map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.key}
+                className={`budget-filter-tab ${tab === item.key ? 'active' : ''}`}
+                onClick={() => setTab(item.key)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {notice && (
+          <div className="recurring-notice">
+            <span>{notice}</span>
+            <button type="button" className="text-button" onClick={() => setNotice('')}>
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {loading && <p className="muted-text">Loading advanced finance data...</p>}
+
+        {/* TAB 1: ACCOUNTS & MULTI-CURRENCY TRANSFERS */}
+        {tab === 'accounts' && (
+          <div className="fi-section-stack">
+            <div className="budgets-summary-grid">
+              {Object.keys(balancesByCurrency).length === 0 ? (
+                <div className="budget-summary-card">
+                  <span>Tracked Accounts</span>
+                  <h3>0</h3>
+                  <p>Add your cash, bank, or wallet accounts</p>
+                </div>
+              ) : (
+                Object.entries(balancesByCurrency).map(([code, total]) => (
+                  <div className="budget-summary-card" key={code}>
+                    <span>Total {code} Balance</span>
+                    <h3>{formatCurrency(total, code)}</h3>
+                    <p>Native {code} account total</p>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="panel-heading">
+              <div>
+                <h3>Accounts</h3>
+                <p>Transfers move balances cleanly without double-counting as income or expenses.</p>
+              </div>
+              <div className="budgets-header-actions">
+                {accounts.length >= 2 && (
+                  <button
+                    type="button"
+                    className="budget-cancel-button"
+                    onClick={() => {
+                      setShowTransferForm(!showTransferForm)
+                      setTransferError('')
+                      if (!transferForm.fromAccountId && accounts.length >= 2) {
+                        setTransferForm((p) => ({
+                          ...p,
+                          fromAccountId: accounts[0]._id,
+                          toAccountId: accounts[1]._id,
+                        }))
+                      }
+                    }}
+                  >
+                    {showTransferForm ? '✕ Cancel Transfer' : '↔ Transfer Funds'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="add-transaction-button"
+                  onClick={() => {
+                    setShowAccForm(!showAccForm)
+                    setAccError('')
+                  }}
+                >
+                  {showAccForm ? '✕ Cancel' : '+ Add Account'}
+                </button>
+              </div>
+            </div>
+
+            {showAccForm && (
+              <form className="transaction-form budget-form" onSubmit={handleCreateAccount}>
+                <h3>Add Account</h3>
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>Account Name *</label>
+                    <input
+                      type="text"
+                      value={accForm.name}
+                      onChange={(e) => setAccForm((p) => ({ ...p, name: e.target.value }))}
+                      placeholder="e.g. Main Savings, Cash Wallet"
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Account Type *</label>
+                    <select
+                      value={accForm.accountType}
+                      onChange={(e) => setAccForm((p) => ({ ...p, accountType: e.target.value }))}
+                    >
+                      <option value="bank">Bank</option>
+                      <option value="cash">Cash</option>
+                      <option value="wallet">Digital Wallet</option>
+                      <option value="credit">Credit</option>
+                      <option value="investment">Investment Cash</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Currency *</label>
+                    <select
+                      value={accForm.currency}
+                      onChange={(e) => setAccForm((p) => ({ ...p, currency: e.target.value }))}
+                    >
+                      {Object.keys(CURRENCY_SYMBOLS).map((code) => (
+                        <option key={code} value={code}>{code}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Current Balance *</label>
+                    <input
+                      type="number"
+                      step={accForm.currency === 'JPY' ? '1' : '0.01'}
+                      value={accForm.balance}
+                      onChange={(e) => setAccForm((p) => ({ ...p, balance: e.target.value }))}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Institution</label>
+                    <input
+                      type="text"
+                      value={accForm.institution}
+                      onChange={(e) => setAccForm((p) => ({ ...p, institution: e.target.value }))}
+                      placeholder="e.g. Commercial Bank"
+                    />
+                  </div>
+                </div>
+                {accError && <p className="form-error">{accError}</p>}
+                <button type="submit" className="save-transaction-button" disabled={accSaving}>
+                  {accSaving ? 'Saving...' : 'Save Account'}
+                </button>
+              </form>
+            )}
+
+            {showTransferForm && accounts.length >= 2 && (
+              <form className="transaction-form budget-form" onSubmit={handleTransferSubmit}>
+                <h3>Transfer Between Accounts</h3>
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>From Account *</label>
+                    <select
+                      value={transferForm.fromAccountId}
+                      onChange={(e) =>
+                        setTransferForm((p) => ({ ...p, fromAccountId: e.target.value }))
+                      }
+                    >
+                      {accounts.map((acc) => (
+                        <option key={acc._id} value={acc._id}>
+                          {acc.name} ({acc.currency})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>To Account *</label>
+                    <select
+                      value={transferForm.toAccountId}
+                      onChange={(e) =>
+                        setTransferForm((p) => ({ ...p, toAccountId: e.target.value }))
+                      }
+                    >
+                      {accounts.map((acc) => (
+                        <option key={acc._id} value={acc._id}>
+                          {acc.name} ({acc.currency})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>
+                      Amount ({selectedFrom?.currency || 'LKR'}) *
+                    </label>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={transferForm.amount}
+                      onChange={(e) =>
+                        setTransferForm((p) => ({ ...p, amount: e.target.value }))
+                      }
+                      required
+                    />
+                  </div>
+                  {needsExchangeRate && (
+                    <div className="form-group">
+                      <label>
+                        Exchange Rate (1 {selectedFrom.currency} → {selectedTo.currency}) *
+                      </label>
+                      <input
+                        type="number"
+                        min="0.0001"
+                        step="0.0001"
+                        value={transferForm.exchangeRate}
+                        onChange={(e) =>
+                          setTransferForm((p) => ({ ...p, exchangeRate: e.target.value }))
+                        }
+                        required
+                      />
+                    </div>
+                  )}
+                </div>
+                {transferError && <p className="form-error">{transferError}</p>}
+                <button
+                  type="submit"
+                  className="save-transaction-button"
+                  disabled={transferSaving}
+                >
+                  {transferSaving ? 'Recording...' : 'Record Transfer'}
+                </button>
+              </form>
+            )}
+
+            {accounts.length === 0 ? (
+              <p className="muted-text">
+                No accounts created yet. Add your cash, bank, or multi-currency accounts above.
+              </p>
+            ) : (
+              <div className="budget-cards-grid">
+                {accounts.map((acc) => (
+                  <article className="budget-card" key={acc._id}>
+                    <div className="budget-card-header">
+                      <div>
+                        <h4>{acc.name}</h4>
+                        <span className="budget-card-subtitle">
+                          {acc.accountType} {acc.institution ? `· ${acc.institution}` : ''}
+                        </span>
+                      </div>
+                      <strong className="amount-income">
+                        {formatCurrency(acc.balance, acc.currency)}
+                      </strong>
+                    </div>
+                    <div className="budget-card-footer">
+                      <span className="budget-period-badge weekly">{acc.currency}</span>
+                      <button
+                        type="button"
+                        className="delete-transaction-button"
+                        onClick={() => handleDeleteAccount(acc)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+
+            {transfers.length > 0 && (
+              <div className="fi-subpanel">
+                <h4>Recent Account Transfers (Excluded from Income/Expense Totals)</h4>
+                <div className="report-table-wrapper" style={{ marginTop: '12px' }}>
+                  <table className="report-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>From</th>
+                        <th>To</th>
+                        <th>Sent</th>
+                        <th>Received</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {transfers.map((tr) => (
+                        <tr key={tr._id}>
+                          <td>{formatDisplayDate(tr.transferDate) || tr.transferDate}</td>
+                          <td>{accountNameMap.get(String(tr.fromAccount)) || 'Account'}</td>
+                          <td>{accountNameMap.get(String(tr.toAccount)) || 'Account'}</td>
+                          <td>{formatCurrency(tr.amount, tr.fromCurrency)}</td>
+                          <td>
+                            {formatCurrency(tr.convertedAmount, tr.toCurrency)}
+                            {tr.isConvertedEstimate ? ` (est. @ ${tr.exchangeRate})` : ''}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: MANUAL INVESTMENT PORTFOLIO TRACKING */}
+        {tab === 'portfolio' && (
+          <div className="fi-section-stack">
+            <div className="forecast-assumptions">
+              <p>
+                {portfolioData?.disclaimer ||
+                  'Manual portfolio tracking only — PaisaPath does not execute brokerage trades or fabricate live market prices.'}
+              </p>
+            </div>
+
+            {Object.keys(summaryByCurrency).length > 0 && (
+              <div className="budgets-summary-grid">
+                {Object.entries(summaryByCurrency).map(([code, bucket]) => (
+                  <div className="budget-summary-card" key={code}>
+                    <span>{code} Portfolio (Valued)</span>
+                    <h3>{formatCurrency(bucket.currentValue, code)}</h3>
+                    <p>
+                      Cost Basis: {formatCurrency(bucket.costBasis, code)} · Gain/Loss:{' '}
+                      {bucket.unrealizedGainLoss >= 0 ? '+' : ''}
+                      {formatCurrency(bucket.unrealizedGainLoss, code)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="panel-heading">
+              <div>
+                <h3>Holdings</h3>
+                <p>Enter your own prices to calculate unrealized gain/loss; unpriced holdings never show fabricated valuations.</p>
+              </div>
+              <button
+                type="button"
+                className="add-transaction-button"
+                onClick={() => {
+                  setShowHoldingForm(!showHoldingForm)
+                  setHoldingError('')
+                }}
+              >
+                {showHoldingForm ? '✕ Cancel' : '+ Add Holding'}
+              </button>
+            </div>
+
+            {showHoldingForm && (
+              <form className="transaction-form budget-form" onSubmit={handleCreateHolding}>
+                <h3>Add Manual Holding</h3>
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>Asset Name *</label>
+                    <input
+                      type="text"
+                      value={holdingForm.name}
+                      onChange={(e) => setHoldingForm((p) => ({ ...p, name: e.target.value }))}
+                      placeholder="e.g. Fixed Deposit, Vanguard ETF"
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Symbol / Ticker</label>
+                    <input
+                      type="text"
+                      value={holdingForm.symbol}
+                      onChange={(e) => setHoldingForm((p) => ({ ...p, symbol: e.target.value }))}
+                      placeholder="Optional e.g. VOO"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Asset Class *</label>
+                    <select
+                      value={holdingForm.assetClass}
+                      onChange={(e) => setHoldingForm((p) => ({ ...p, assetClass: e.target.value }))}
+                    >
+                      <option value="stock">Stock</option>
+                      <option value="etf">ETF</option>
+                      <option value="mutual_fund">Mutual Fund</option>
+                      <option value="fixed_deposit">Fixed Deposit</option>
+                      <option value="bond">Bond</option>
+                      <option value="gold">Gold</option>
+                      <option value="crypto">Crypto</option>
+                      <option value="real_estate">Real Estate</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Currency *</label>
+                    <select
+                      value={holdingForm.currency}
+                      onChange={(e) => setHoldingForm((p) => ({ ...p, currency: e.target.value }))}
+                    >
+                      {Object.keys(CURRENCY_SYMBOLS).map((code) => (
+                        <option key={code} value={code}>{code}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Quantity *</label>
+                    <input
+                      type="number"
+                      min="0.0001"
+                      step="any"
+                      value={holdingForm.quantity}
+                      onChange={(e) => setHoldingForm((p) => ({ ...p, quantity: e.target.value }))}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Average Cost / Unit *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={holdingForm.averageCost}
+                      onChange={(e) => setHoldingForm((p) => ({ ...p, averageCost: e.target.value }))}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Manual Current Price (Optional)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={holdingForm.currentPrice}
+                      onChange={(e) => setHoldingForm((p) => ({ ...p, currentPrice: e.target.value }))}
+                      placeholder="Leave blank if unknown"
+                    />
+                  </div>
+                </div>
+                {holdingError && <p className="form-error">{holdingError}</p>}
+                <button type="submit" className="save-transaction-button" disabled={holdingSaving}>
+                  {holdingSaving ? 'Saving...' : 'Save Holding'}
+                </button>
+              </form>
+            )}
+
+            {holdings.length === 0 ? (
+              <p className="muted-text">
+                No manual investment holdings recorded yet.
+              </p>
+            ) : (
+              <div className="budget-cards-grid">
+                {holdings.map((h) => (
+                  <article className="budget-card" key={h._id}>
+                    <div className="budget-card-header">
+                      <div>
+                        <h4>
+                          {h.name} {h.symbol ? `(${h.symbol})` : ''}
+                        </h4>
+                        <span className="budget-card-subtitle">
+                          {h.assetClass.replace('_', ' ')} · Qty {h.quantity}
+                        </span>
+                      </div>
+                      <span className="budget-period-badge weekly">{h.currency}</span>
+                    </div>
+
+                    <div className="budget-metrics-grid">
+                      <div className="budget-metric">
+                        <span>Cost Basis</span>
+                        <strong>{formatCurrency(h.costBasis, h.currency)}</strong>
+                      </div>
+                      <div className="budget-metric">
+                        <span>Manual Value</span>
+                        <strong>
+                          {h.currentValue !== null
+                            ? formatCurrency(h.currentValue, h.currency)
+                            : 'Not priced'}
+                        </strong>
+                      </div>
+                      <div className="budget-metric">
+                        <span>Gain / Loss</span>
+                        <strong
+                          className={
+                            h.unrealizedGainLoss === null
+                              ? ''
+                              : h.unrealizedGainLoss >= 0
+                                ? 'budget-value-healthy'
+                                : 'budget-value-over'
+                          }
+                        >
+                          {h.unrealizedGainLoss !== null
+                            ? `${h.unrealizedGainLoss >= 0 ? '+' : ''}${formatCurrency(h.unrealizedGainLoss, h.currency)}`
+                            : '—'}
+                        </strong>
+                      </div>
+                      <div className="budget-metric">
+                        <span>Return</span>
+                        <strong>
+                          {h.returnPercent !== null ? `${h.returnPercent}%` : '—'}
+                        </strong>
+                      </div>
+                    </div>
+
+                    {updatingPriceId === h._id && (
+                      <div className="debt-payment-row">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder={`Manual price (${h.currency})`}
+                          value={newPriceValue}
+                          onChange={(e) => setNewPriceValue(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="notification-action-btn"
+                          onClick={() => handleSaveManualPrice(h)}
+                        >
+                          Save Price
+                        </button>
+                        <button
+                          type="button"
+                          className="notification-action-btn dismiss"
+                          onClick={() => setUpdatingPriceId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="budget-card-footer">
+                      <span className="budget-date-range">
+                        {h.lastPriceUpdatedDate
+                          ? `Price updated: ${formatDisplayDate(h.lastPriceUpdatedDate)}`
+                          : 'No manual price entered'}
+                      </span>
+                      <div className="recurring-card-actions">
+                        <button
+                          type="button"
+                          className="notification-action-btn"
+                          onClick={() => {
+                            setUpdatingPriceId(h._id)
+                            setNewPriceValue(
+                              h.currentPrice !== null && h.currentPrice !== undefined
+                                ? String(h.currentPrice)
+                                : ''
+                            )
+                          }}
+                        >
+                          Update Price
+                        </button>
+                        <button
+                          type="button"
+                          className="delete-transaction-button"
+                          onClick={() => handleDeleteHolding(h)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: LONG-TERM FINANCIAL GOAL PLANNER */}
+        {tab === 'planner' && (
+          <div className="fi-section-stack">
+            <div className="panel-heading">
+              <div>
+                <h3>Long-Term Financial Goal Planner</h3>
+                <p>Prioritized roadmap of your savings goals across short, medium, and long horizons.</p>
+              </div>
+            </div>
+
+            {prioritizedGoals.length === 0 ? (
+              <p className="muted-text">
+                Create goals under Savings Goals to view your prioritized long-term goal timeline here.
+              </p>
+            ) : (
+              <div className="budget-cards-grid">
+                {prioritizedGoals.map((goal) => {
+                  const target = Number(goal.targetAmount) || 0
+                  const saved = Number(goal.savedAmount) || 0
+                  const pct = target > 0 ? Math.min(100, (saved / target) * 100) : 0
+                  return (
+                    <article className="budget-card" key={goal._id}>
+                      <div className="budget-card-header">
+                        <div>
+                          <h4>{goal.name}</h4>
+                          <span className="budget-card-subtitle">
+                            {goal.category || 'Other'} ·{' '}
+                            {(goal.horizon || 'medium_term').replace('_', ' ')}
+                          </span>
+                        </div>
+                        <span
+                          className={`recurring-status-badge ${
+                            goal.priority === 'high'
+                              ? 'status-cancelled'
+                              : goal.priority === 'low'
+                                ? 'status-completed'
+                                : 'status-paused'
+                          }`}
+                        >
+                          {goal.priority || 'medium'} priority
+                        </span>
+                      </div>
+
+                      <div className="progress-track">
+                        <div
+                          className="progress-fill budget-fill-healthy"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+
+                      <div className="budget-card-footer">
+                        <span className="budget-date-range">
+                          {formatCurrency(saved, 'LKR')} of {formatCurrency(target, 'LKR')} ({pct.toFixed(1)}%)
+                        </span>
+                        <span className="budget-date-range">
+                          {goal.targetDate
+                            ? `Target: ${formatDisplayDate(goal.targetDate)}`
+                            : 'No target date'}
+                        </span>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+export default AdvancedFinance

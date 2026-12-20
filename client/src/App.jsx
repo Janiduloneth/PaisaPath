@@ -6,6 +6,7 @@ import BillsSubscriptions from './BillsSubscriptions'
 import SavingsIntelligence from './SavingsIntelligence'
 import FinancialIntelligence from './FinancialIntelligence'
 import PaisaPathAI from './PaisaPathAI'
+import AdvancedFinance from './AdvancedFinance'
 import NotificationCenter from './NotificationCenter'
 import SpendingInsights from './SpendingInsights'
 import Reports from './Reports'
@@ -41,6 +42,8 @@ import {
   getAiInsights,
   getUserPreferences,
   updateUserPreferences,
+  getAccounts,
+  getPortfolio,
 } from './api/api'
 import {
   getDateKey,
@@ -74,6 +77,7 @@ function App() {
     setSavingsIntelLoading(true)
     setFinancialIntelLoading(true)
     setAiLoading(true)
+    setAdvancedLoading(true)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
@@ -100,6 +104,8 @@ function App() {
     setNetWorthData(null)
     setDebtData(null)
     setAiInsights(null)
+    setAccountsData(null)
+    setPortfolioData(null)
     setUserPreferences(null)
     setMobileNavOpen(false)
     setShowCustomizeDashboard(false)
@@ -269,6 +275,13 @@ function App() {
     Boolean(getToken() && getCurrentUser())
   )
 
+  // Phase 7: Accounts & Portfolio State
+  const [accountsData, setAccountsData] = useState(null)
+  const [portfolioData, setPortfolioData] = useState(null)
+  const [advancedLoading, setAdvancedLoading] = useState(() =>
+    Boolean(getToken() && getCurrentUser())
+  )
+
   // All-time totals
   const totalIncome = transactions
     .filter((item) => item.type === 'income')
@@ -339,6 +352,7 @@ function App() {
     { name: 'Budgets', icon: '◔' },
     { name: 'Savings Goals', icon: '◎' },
     { name: 'Wealth & Debt', icon: '◆' },
+    { name: 'Accounts & Portfolio', icon: '◫' },
     { name: 'PaisaPath AI', icon: '✦' },
     { name: 'Spending Insights', icon: '◷' },
     { name: 'Reports', icon: '▤' },
@@ -911,6 +925,53 @@ useEffect(() => {
     }
 
     loadPrefs()
+
+    return () => {
+      isActive = false
+    }
+  }, [currentUser])
+
+  const refreshAdvancedFinance = async () => {
+    if (!getToken()) return
+    try {
+      const [accRes, portRes] = await Promise.all([
+        getAccounts(),
+        getPortfolio(),
+      ])
+      setAccountsData(accRes)
+      setPortfolioData(portRes)
+    } catch (error) {
+      console.error('Refresh Advanced Finance Error:', error)
+    }
+  }
+
+  // Load Phase 7 Accounts & Investment Portfolio
+  useEffect(() => {
+    let isActive = true
+
+    if (!currentUser || !getToken()) {
+      return
+    }
+
+    const loadPhase7 = async () => {
+      setAdvancedLoading(true)
+      try {
+        const [accRes, portRes] = await Promise.all([
+          getAccounts(),
+          getPortfolio(),
+        ])
+        if (isActive) {
+          setAccountsData(accRes)
+          setPortfolioData(portRes)
+        }
+      } catch (error) {
+        console.error('Load Advanced Finance Error:', error)
+      } finally {
+        if (isActive) setAdvancedLoading(false)
+      }
+    }
+
+    loadPhase7()
 
     return () => {
       isActive = false
@@ -2331,6 +2392,16 @@ useEffect(() => {
   />
 )}
 
+{activePage === 'Accounts & Portfolio' && (
+  <AdvancedFinance
+    accountsData={accountsData}
+    portfolioData={portfolioData}
+    goals={savingsGoals}
+    loading={advancedLoading}
+    onRefreshAll={refreshAdvancedFinance}
+  />
+)}
+
 {activePage === 'PaisaPath AI' && (
   <PaisaPathAI
     insights={aiInsights}
@@ -2355,6 +2426,7 @@ useEffect(() => {
   'Budgets',
   'Savings Goals',
   'Wealth & Debt',
+  'Accounts & Portfolio',
   'PaisaPath AI',
   'Spending Insights',
   'Reports'

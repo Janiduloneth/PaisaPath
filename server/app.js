@@ -14,6 +14,8 @@ import debtRoutes from './routes/debtRoutes.js';
 import financialIntelligenceRoutes from './routes/financialIntelligenceRoutes.js';
 import aiAssistantRoutes from './routes/aiAssistantRoutes.js';
 import preferenceRoutes from './routes/preferenceRoutes.js';
+import accountRoutes from './routes/accountRoutes.js';
+import investmentRoutes from './routes/investmentRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 
@@ -97,6 +99,8 @@ app.use('/api/debts', debtRoutes);
 app.use('/api/financial-intelligence', financialIntelligenceRoutes);
 app.use('/api/ai', aiAssistantRoutes);
 app.use('/api/preferences', preferenceRoutes);
+app.use('/api/accounts', accountRoutes);
+app.use('/api/investments', investmentRoutes);
 
 // Health / Test Route
 app.get('/', (req, res) => {

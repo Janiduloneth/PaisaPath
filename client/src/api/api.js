@@ -632,3 +632,62 @@ export const updateUserPreferences = async (preferences) => {
   });
   return data.data || null;
 };
+
+// ======================================
+// PHASE 7: ACCOUNTS & INVESTMENTS API
+// ======================================
+
+export const getAccounts = async () => {
+  return await apiRequest('/api/accounts');
+};
+
+export const addAccount = async (account) => {
+  return await apiRequest('/api/accounts', {
+    method: 'POST',
+    body: JSON.stringify(account),
+  });
+};
+
+export const updateAccount = async (id, account) => {
+  return await apiRequest(`/api/accounts/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(account),
+  });
+};
+
+export const transferAccounts = async (transfer) => {
+  return await apiRequest('/api/accounts/transfer', {
+    method: 'POST',
+    body: JSON.stringify(transfer),
+  });
+};
+
+export const deleteAccount = async (id) => {
+  return await apiRequest(`/api/accounts/${id}`, {
+    method: 'DELETE',
+  });
+};
+
+export const getPortfolio = async () => {
+  return await apiRequest('/api/investments');
+};
+
+export const addHolding = async (holding) => {
+  return await apiRequest('/api/investments', {
+    method: 'POST',
+    body: JSON.stringify(holding),
+  });
+};
+
+export const updateHolding = async (id, holding) => {
+  return await apiRequest(`/api/investments/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(holding),
+  });
+};
+
+export const deleteHolding = async (id) => {
+  return await apiRequest(`/api/investments/${id}`, {
+    method: 'DELETE',
+  });
+};
