@@ -1,6 +1,10 @@
 
 import { useMemo } from 'react'
 import { getMonthKey, getRecentMonthKeys } from './utils/dateUtils'
+import {
+  CashFlowTrendChart,
+  SpendingDonutChart,
+} from './components/FinTechVisuals'
 
 const formatAmount = (amount) =>
   Number(amount || 0).toLocaleString('en-LK', {
@@ -8,7 +12,7 @@ const formatAmount = (amount) =>
     maximumFractionDigits: 2,
   })
 
-function SpendingInsights({ transactions = [] }) {
+function SpendingInsights({ transactions = [], loading = false, loadError = '' }) {
   const analytics = useMemo(() => {
     const now = new Date()
     const currentMonthKey = getMonthKey(now)
@@ -106,7 +110,34 @@ function SpendingInsights({ transactions = [] }) {
             Understand your money habits and make informed financial decisions.
           </p>
         </div>
-        <span className="insights-period">Current Month</span>
+        <span className="insights-period">Current Month · Asia/Colombo</span>
+      </div>
+
+      {loadError && (
+        <p className="form-error" role="alert">
+          {loadError}
+        </p>
+      )}
+      {loading && (
+        <p className="muted-text" role="status">
+          Loading spending analytics...
+        </p>
+      )}
+
+      <div className="ft-overview-charts-grid">
+        <CashFlowTrendChart
+          months={analytics.months}
+          title="6-Month Income vs. Expenses"
+        />
+        {analytics.categories.length > 0 && (
+          <div className="ft-chart-card">
+            <div className="ft-chart-header">
+              <h4>Monthly Expense Mix</h4>
+              <span className="period-label">Category Share</span>
+            </div>
+            <SpendingDonutChart categories={analytics.categories} />
+          </div>
+        )}
       </div>
 
       <div className="insights-summary-grid">

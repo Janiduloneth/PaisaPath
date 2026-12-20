@@ -4,10 +4,15 @@ import {
   updateNetWorthItem,
   deleteNetWorthItem,
   addDebtAccount,
+  updateDebtAccount,
   recordDebtPayment,
   deleteDebtAccount,
 } from './api/api'
 import { formatDisplayDate } from './utils/dateUtils'
+import {
+  HealthScoreGauge,
+  NetWorthHistoryChart,
+} from './components/FinTechVisuals'
 
 const formatAmount = (amount) =>
   Number(amount || 0).toLocaleString('en-US', {
@@ -49,6 +54,7 @@ function FinancialIntelligence({
 
   // Debt Account Form
   const [showDebtForm, setShowDebtForm] = useState(false)
+  const [editingDebtId, setEditingDebtId] = useState(null)
   const [debtForm, setDebtForm] = useState({
     name: '',
     lender: '',
@@ -149,45 +155,72 @@ function FinancialIntelligence({
     }
   }
 
+  const resetDebtForm = () => {
+    setEditingDebtId(null)
+    setShowDebtForm(false)
+    setDebtError('')
+    setDebtForm({
+      name: '',
+      lender: '',
+      debtType: 'personal_loan',
+      principalBalance: '',
+      interestRate: '12',
+      minimumPayment: '',
+      extraPayment: '0',
+      notes: '',
+    })
+  }
+
+  const handleStartEditDebt = (debt) => {
+    setEditingDebtId(debt._id)
+    setDebtForm({
+      name: debt.name || '',
+      lender: debt.lender || '',
+      debtType: debt.debtType || 'personal_loan',
+      principalBalance: String(debt.principalBalance ?? ''),
+      interestRate: String(debt.interestRate ?? '0'),
+      minimumPayment: String(debt.minimumPayment ?? '0'),
+      extraPayment: String(debt.extraPayment ?? '0'),
+      notes: debt.notes || '',
+    })
+    setShowDebtForm(true)
+    setDebtError('')
+  }
+
   const handleCreateDebt = async (event) => {
     event.preventDefault()
     setDebtError('')
     setNotice('')
 
-    if (!debtForm.name.trim() || !debtForm.principalBalance) {
+    if (!debtForm.name.trim() || debtForm.principalBalance === '') {
       setDebtError('Please enter debt name and principal balance.')
       return
     }
 
+    const payload = {
+      name: debtForm.name.trim(),
+      lender: debtForm.lender.trim(),
+      debtType: debtForm.debtType,
+      principalBalance: Number(debtForm.principalBalance),
+      interestRate: Number(debtForm.interestRate || 0),
+      minimumPayment: Number(debtForm.minimumPayment || 0),
+      extraPayment: Number(debtForm.extraPayment || 0),
+      notes: debtForm.notes.trim(),
+    }
+
     try {
       setDebtSaving(true)
-      await addDebtAccount({
-        name: debtForm.name.trim(),
-        lender: debtForm.lender.trim(),
-        debtType: debtForm.debtType,
-        principalBalance: Number(debtForm.principalBalance),
-        interestRate: Number(debtForm.interestRate || 0),
-        minimumPayment: Number(debtForm.minimumPayment || 0),
-        extraPayment: Number(debtForm.extraPayment || 0),
-        notes: debtForm.notes.trim(),
-      })
-
-      setNotice('Debt account added with payoff projection.')
-      setShowDebtForm(false)
-      setDebtForm({
-        name: '',
-        lender: '',
-        debtType: 'personal_loan',
-        principalBalance: '',
-        interestRate: '12',
-        minimumPayment: '',
-        extraPayment: '0',
-        notes: '',
-      })
-
+      if (editingDebtId) {
+        await updateDebtAccount(editingDebtId, payload)
+        setNotice('Debt account updated with recalculated payoff projection.')
+      } else {
+        await addDebtAccount(payload)
+        setNotice('Debt account added with payoff projection.')
+      }
+      resetDebtForm()
       if (onRefreshAll) await onRefreshAll()
     } catch (error) {
-      setDebtError(error.message || 'Failed to add debt account.')
+      setDebtError(error.message || 'Failed to save debt account.')
     } finally {
       setDebtSaving(false)
     }
@@ -271,17 +304,12 @@ function FinancialIntelligence({
           <div className="fi-section-stack">
             {health && (
               <div className="fi-subpanel">
-                <div className="panel-heading">
+                <div className="panel-heading fi-health-hero">
                   <div>
                     <h3>Financial Health Score</h3>
                     <p>{health.methodologyNote}</p>
                   </div>
-                  <div className="health-score-pill">
-                    <strong>
-                      {health.score !== null ? `${health.score} / 100` : '—'}
-                    </strong>
-                    <span>{health.band}</span>
-                  </div>
+                  <HealthScoreGauge score={health.score} band={health.band} />
                 </div>
 
                 <div className="budget-cards-grid">
@@ -484,6 +512,8 @@ function FinancialIntelligence({
                 <p>Historical Asia/Colombo valuations</p>
               </div>
             </div>
+
+            <NetWorthHistoryChart history={nwHistory} />
 
             <div className="panel-heading">
               <div>
@@ -694,8 +724,13 @@ function FinancialIntelligence({
                 type="button"
                 className="add-transaction-button"
                 onClick={() => {
-                  setShowDebtForm(!showDebtForm)
-                  setDebtError('')
+                  if (showDebtForm) {
+                    resetDebtForm()
+                  } else {
+                    setEditingDebtId(null)
+                    setShowDebtForm(true)
+                    setDebtError('')
+                  }
                 }}
               >
                 {showDebtForm ? '✕ Cancel' : '+ Add Debt Account'}
@@ -704,7 +739,7 @@ function FinancialIntelligence({
 
             {showDebtForm && (
               <form className="transaction-form budget-form" onSubmit={handleCreateDebt}>
-                <h3>Add Debt Account</h3>
+                <h3>{editingDebtId ? 'Edit Debt Account' : 'Add Debt Account'}</h3>
                 <div className="form-grid">
                   <div className="form-group">
                     <label>Debt Name *</label>
@@ -911,6 +946,13 @@ function FinancialIntelligence({
                             Record Payment
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className="edit-transaction-button"
+                          onClick={() => handleStartEditDebt(debt)}
+                        >
+                          Edit
+                        </button>
                         <button
                           type="button"
                           className="delete-transaction-button"

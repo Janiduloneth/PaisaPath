@@ -11,6 +11,13 @@ const PaisaPathAI = lazy(() => import('./PaisaPathAI'))
 const AdvancedFinance = lazy(() => import('./AdvancedFinance'))
 const SpendingInsights = lazy(() => import('./SpendingInsights'))
 const Reports = lazy(() => import('./Reports'))
+const Settings = lazy(() => import('./Settings'))
+import {
+  CashFlowTrendChart,
+  SpendingDonutChart,
+  ConfirmDialog,
+  ToastBanner,
+} from './components/FinTechVisuals'
 import {
   logout,
   logoutAllDevices,
@@ -50,11 +57,13 @@ import {
 import {
   getDateKey,
   getMonthKey,
+  getRecentMonthKeys,
   formatDisplayDate,
   formatMonthLabel,
   compareDatesDesc,
 } from './utils/dateUtils'
 import './App.css'
+import './styles/fintechTheme.css'
 
 function App() {
   const [activePage, setActivePage] = useState('Overview')
@@ -62,6 +71,9 @@ function App() {
   const [showCustomizeDashboard, setShowCustomizeDashboard] = useState(false)
   const [userPreferences, setUserPreferences] = useState(null)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
+  const [confirmState, setConfirmState] = useState(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
+  const [toast, setToast] = useState(null)
   const [apiStatus, setApiStatus] = useState('Checking...')
   const [transactions, setTransactions] = useState([])
 
@@ -309,6 +321,7 @@ function App() {
     monthlyExpenses,
     spendingCategories,
     maxCategorySpending,
+    overviewTrendMonths,
   } = useMemo(() => {
     let inc = 0
     let exp = 0
@@ -316,15 +329,25 @@ function App() {
     let mInc = 0
     let mExp = 0
     const byCat = {}
+    const trendBuckets = getRecentMonthKeys(6, new Date()).map((m) => ({
+      ...m,
+      income: 0,
+      expenses: 0,
+    }))
+    const trendMap = new Map(trendBuckets.map((b) => [b.key, b]))
 
     for (const item of transactions) {
       const amt = Number(item.amount || 0)
-      const isThisMonth = getMonthKey(item.date) === currentMonthKey
+      const itemMonth = getMonthKey(item.date)
+      const isThisMonth = itemMonth === currentMonthKey
+      const trendBucket = trendMap.get(itemMonth)
       if (item.type === 'income') {
         inc += amt
         if (isThisMonth) mInc += amt
+        if (trendBucket) trendBucket.income = round2(trendBucket.income + amt)
       } else if (item.type === 'expense') {
         exp += amt
+        if (trendBucket) trendBucket.expenses = round2(trendBucket.expenses + amt)
         if (isThisMonth) {
           mExp += amt
           const category = item.category || 'Other'
@@ -351,6 +374,7 @@ function App() {
       monthlyExpenses: round2(mExp),
       spendingCategories: cats,
       maxCategorySpending: Math.max(...cats.map((c) => c.amount), 1),
+      overviewTrendMonths: trendBuckets,
     }
   }, [transactions, currentMonthKey])
 
@@ -380,6 +404,7 @@ function App() {
     { name: 'PaisaPath AI', icon: '✦' },
     { name: 'Spending Insights', icon: '◷' },
     { name: 'Reports', icon: '▤' },
+    { name: 'Settings', icon: '⚙' },
   ]
 
   // Check API Connection
@@ -857,11 +882,11 @@ useEffect(() => {
     }
   }, [currentUser])
 
-  // Load Phase 4 Financial Intelligence, Net Worth & Debts
+  // Load Phase 4 Financial Intelligence, Net Worth & Debts on tab visit
   useEffect(() => {
     let isActive = true
 
-    if (!currentUser || !getToken()) {
+    if (!currentUser || !getToken() || activePage !== 'Wealth & Debt') {
       return
     }
 
@@ -894,7 +919,7 @@ useEffect(() => {
     return () => {
       isActive = false
     }
-  }, [currentUser])
+  }, [currentUser, activePage])
 
   const refreshAiInsights = async () => {
     if (!getToken()) return
@@ -906,11 +931,11 @@ useEffect(() => {
     }
   }
 
-  // Load Phase 5 AI Insights
+  // Load Phase 5 AI Insights on tab visit
   useEffect(() => {
     let isActive = true
 
-    if (!currentUser || !getToken()) {
+    if (!currentUser || !getToken() || activePage !== 'PaisaPath AI') {
       return
     }
 
@@ -931,7 +956,7 @@ useEffect(() => {
     return () => {
       isActive = false
     }
-  }, [currentUser])
+  }, [currentUser, activePage])
 
   // Load Phase 6 User Preferences
   useEffect(() => {
@@ -971,11 +996,11 @@ useEffect(() => {
     }
   }
 
-  // Load Phase 7 Accounts & Investment Portfolio
+  // Load Phase 7 Accounts & Investment Portfolio on tab visit
   useEffect(() => {
     let isActive = true
 
-    if (!currentUser || !getToken()) {
+    if (!currentUser || !getToken() || activePage !== 'Accounts & Portfolio') {
       return
     }
 
@@ -1002,7 +1027,25 @@ useEffect(() => {
     return () => {
       isActive = false
     }
-  }, [currentUser])
+  }, [currentUser, activePage])
+
+  const showToast = (message, type = 'success') => {
+    setToast({ message, type })
+  }
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 4000)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  const handleUpdateSettingsPreferences = async (patch) => {
+    const next = await updateUserPreferences(patch)
+    if (next) setUserPreferences(next)
+    if (patch.notificationPreferences) {
+      await refreshBudgetAlerts()
+    }
+  }
 
   const handleUpdateNotificationPreferences = async (patch) => {
     try {
@@ -1153,24 +1196,30 @@ useEffect(() => {
     setGoalError('')
   }
 
-  // Delete Savings Goal
-  const handleDeleteSavingsGoal = async (id) => {
-    const confirmDelete = window.confirm(
-      'Are you sure you want to delete this savings goal?'
-    )
-
-    if (!confirmDelete) return
-
-    try {
-      await deleteSavingsGoal(id)
-
-      const updatedGoals = await getSavingsGoals()
-      setSavingsGoals(updatedGoals)
-      await refreshSavingsIntelligence()
-    } catch (error) {
-      console.error('Delete Savings Goal Error:', error)
-      alert(error.message || 'Failed to delete savings goal.')
-    }
+  // Delete Savings Goal (uses accessible ConfirmDialog instead of window.confirm)
+  const handleDeleteSavingsGoal = (id) => {
+    setConfirmState({
+      title: 'Delete savings goal?',
+      message:
+        'This will permanently remove this savings goal and pause/cancel any linked savings plans. Recorded transactions remain untouched.',
+      confirmLabel: 'Delete Goal',
+      onConfirm: async () => {
+        try {
+          setConfirmBusy(true)
+          await deleteSavingsGoal(id)
+          const updatedGoals = await getSavingsGoals()
+          setSavingsGoals(updatedGoals)
+          await refreshSavingsIntelligence()
+          showToast('Savings goal deleted.', 'success')
+        } catch (error) {
+          console.error('Delete Savings Goal Error:', error)
+          showToast(error.message || 'Failed to delete savings goal.', 'error')
+        } finally {
+          setConfirmBusy(false)
+          setConfirmState(null)
+        }
+      },
+    })
   }
 
   // Cancel Savings Goal Form
@@ -1340,24 +1389,30 @@ useEffect(() => {
     setFormError('')
   }
 
-  // Delete Transaction
-  const handleDeleteTransaction = async (id) => {
-    const confirmDelete = window.confirm(
-      'Are you sure you want to delete this transaction?'
-    )
-
-    if (!confirmDelete) return
-
-    try {
-      await deleteTransaction(id)
-
-      const updatedTransactions = await getTransactions()
-      setTransactions(updatedTransactions)
-      await refreshBudgets()
-    } catch (error) {
-      console.error('Delete Transaction Error:', error)
-      alert(error.message || 'Failed to delete transaction.')
-    }
+  // Delete Transaction (uses accessible ConfirmDialog instead of window.confirm)
+  const handleDeleteTransaction = (id) => {
+    setConfirmState({
+      title: 'Delete transaction?',
+      message:
+        'Are you sure you want to permanently remove this transaction? Your dashboard balance and budget usage will recalculate automatically.',
+      confirmLabel: 'Delete Transaction',
+      onConfirm: async () => {
+        try {
+          setConfirmBusy(true)
+          await deleteTransaction(id)
+          const updatedTransactions = await getTransactions()
+          setTransactions(updatedTransactions)
+          await refreshBudgets()
+          showToast('Transaction deleted.', 'success')
+        } catch (error) {
+          console.error('Delete Transaction Error:', error)
+          showToast(error.message || 'Failed to delete transaction.', 'error')
+        } finally {
+          setConfirmBusy(false)
+          setConfirmState(null)
+        }
+      },
+    })
   }
 
   // Format Amount (cent-safe, max 2 decimals)
@@ -1663,12 +1718,18 @@ useEffect(() => {
 
           <span className="muted-text">Total spending</span>
 
+          {spendingCategories.length > 0 && (
+            <div style={{ marginTop: '14px', marginBottom: '12px' }}>
+              <SpendingDonutChart categories={spendingCategories} />
+            </div>
+          )}
+
           {spendingCategories.length === 0 ? (
             <p className="muted-text">
               No expenses recorded yet. Your spending insights will appear here.
             </p>
           ) : (
-            spendingCategories.map(({ category, amount }, index) => (
+            spendingCategories.slice(0, 4).map(({ category, amount }, index) => (
               <div className="spending-category" key={category}>
                 <div>
                   <span>{category}</span>
@@ -1691,6 +1752,15 @@ useEffect(() => {
         </div>
         )}
       </section>
+      )}
+
+      {isDashboardSectionEnabled('spending_insights') && transactions.length > 0 && (
+        <section style={{ marginBottom: '24px' }}>
+          <CashFlowTrendChart
+            months={overviewTrendMonths}
+            title="6-Month Cash Flow Pulse (Asia/Colombo)"
+          />
+        </section>
       )}
 
       {isDashboardSectionEnabled('recent_transactions') && (
@@ -2358,6 +2428,18 @@ useEffect(() => {
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={() => {
+                    setActivePage('Settings')
+                    setShowProfileMenu(false)
+                    setMobileNavOpen(false)
+                  }}
+                >
+                  Profile &amp; Settings
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={async () => {
                     try {
                       await logoutAllDevices()
@@ -2517,7 +2599,11 @@ useEffect(() => {
 )}
 
 {activePage === 'Spending Insights' && (
-  <SpendingInsights transactions={transactions} />
+  <SpendingInsights
+    transactions={transactions}
+    loading={loading}
+    loadError={transactionLoadError}
+  />
 )}
 
 {activePage === 'Reports' && (
@@ -2525,6 +2611,15 @@ useEffect(() => {
     transactions={transactions}
     loading={loading}
     loadError={transactionLoadError}
+  />
+)}
+
+{activePage === 'Settings' && (
+  <Settings
+    user={currentUser}
+    preferences={userPreferences}
+    onUpdatePreferences={handleUpdateSettingsPreferences}
+    onSessionRevoked={resetSessionState}
   />
 )}
 
@@ -2539,9 +2634,23 @@ useEffect(() => {
   'Accounts & Portfolio',
   'PaisaPath AI',
   'Spending Insights',
-  'Reports'
+  'Reports',
+  'Settings'
 ].includes(activePage) && renderOtherPage()}
         </Suspense>
+
+        <ConfirmDialog
+          open={Boolean(confirmState)}
+          title={confirmState?.title || 'Confirm Action'}
+          message={confirmState?.message || ''}
+          confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+          danger
+          busy={confirmBusy}
+          onConfirm={() => confirmState?.onConfirm && confirmState.onConfirm()}
+          onCancel={() => !confirmBusy && setConfirmState(null)}
+        />
+
+        <ToastBanner toast={toast} onClose={() => setToast(null)} />
 
         <footer className="footer">
           <span>© 2026 PaisaPath. Your money, your journey.</span>

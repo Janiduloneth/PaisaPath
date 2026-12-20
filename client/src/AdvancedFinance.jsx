@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   addAccount,
+  updateAccount,
   transferAccounts,
   deleteAccount,
   addHolding,
@@ -41,6 +42,7 @@ function AdvancedFinance({
 
   // Account form
   const [showAccForm, setShowAccForm] = useState(false)
+  const [editingAccountId, setEditingAccountId] = useState(null)
   const [accForm, setAccForm] = useState({
     name: '',
     accountType: 'bank',
@@ -66,6 +68,7 @@ function AdvancedFinance({
 
   // Investment holding form
   const [showHoldingForm, setShowHoldingForm] = useState(false)
+  const [editingHoldingId, setEditingHoldingId] = useState(null)
   const [holdingForm, setHoldingForm] = useState({
     name: '',
     symbol: '',
@@ -95,6 +98,34 @@ function AdvancedFinance({
   const needsExchangeRate =
     selectedFrom && selectedTo && selectedFrom.currency !== selectedTo.currency
 
+  const resetAccountForm = () => {
+    setEditingAccountId(null)
+    setShowAccForm(false)
+    setAccError('')
+    setAccForm({
+      name: '',
+      accountType: 'bank',
+      currency: 'LKR',
+      balance: '',
+      institution: '',
+      notes: '',
+    })
+  }
+
+  const handleStartEditAccount = (acc) => {
+    setEditingAccountId(acc._id)
+    setAccForm({
+      name: acc.name || '',
+      accountType: acc.accountType || 'bank',
+      currency: acc.currency || 'LKR',
+      balance: String(acc.balance ?? ''),
+      institution: acc.institution || '',
+      notes: acc.notes || '',
+    })
+    setShowAccForm(true)
+    setAccError('')
+  }
+
   const handleCreateAccount = async (event) => {
     event.preventDefault()
     setAccError('')
@@ -105,29 +136,28 @@ function AdvancedFinance({
       return
     }
 
+    const payload = {
+      name: accForm.name.trim(),
+      accountType: accForm.accountType,
+      currency: accForm.currency,
+      balance: Number(accForm.balance || 0),
+      institution: accForm.institution.trim(),
+      notes: accForm.notes.trim(),
+    }
+
     try {
       setAccSaving(true)
-      await addAccount({
-        name: accForm.name.trim(),
-        accountType: accForm.accountType,
-        currency: accForm.currency,
-        balance: Number(accForm.balance || 0),
-        institution: accForm.institution.trim(),
-        notes: accForm.notes.trim(),
-      })
-      setNotice('Account added successfully.')
-      setShowAccForm(false)
-      setAccForm({
-        name: '',
-        accountType: 'bank',
-        currency: 'LKR',
-        balance: '',
-        institution: '',
-        notes: '',
-      })
+      if (editingAccountId) {
+        await updateAccount(editingAccountId, payload)
+        setNotice('Account updated successfully.')
+      } else {
+        await addAccount(payload)
+        setNotice('Account added successfully.')
+      }
+      resetAccountForm()
       if (onRefreshAll) await onRefreshAll()
     } catch (error) {
-      setAccError(error.message || 'Failed to add account.')
+      setAccError(error.message || 'Failed to save account.')
     } finally {
       setAccSaving(false)
     }
@@ -182,6 +212,41 @@ function AdvancedFinance({
     }
   }
 
+  const resetHoldingForm = () => {
+    setEditingHoldingId(null)
+    setShowHoldingForm(false)
+    setHoldingError('')
+    setHoldingForm({
+      name: '',
+      symbol: '',
+      assetClass: 'stock',
+      quantity: '',
+      averageCost: '',
+      currentPrice: '',
+      currency: 'LKR',
+      notes: '',
+    })
+  }
+
+  const handleStartEditHolding = (h) => {
+    setEditingHoldingId(h._id)
+    setHoldingForm({
+      name: h.name || '',
+      symbol: h.symbol || '',
+      assetClass: h.assetClass || 'stock',
+      quantity: String(h.quantity ?? ''),
+      averageCost: String(h.averageCost ?? ''),
+      currentPrice:
+        h.currentPrice !== null && h.currentPrice !== undefined
+          ? String(h.currentPrice)
+          : '',
+      currency: h.currency || 'LKR',
+      notes: h.notes || '',
+    })
+    setShowHoldingForm(true)
+    setHoldingError('')
+  }
+
   const handleCreateHolding = async (event) => {
     event.preventDefault()
     setHoldingError('')
@@ -192,36 +257,33 @@ function AdvancedFinance({
       return
     }
 
+    const payload = {
+      name: holdingForm.name.trim(),
+      symbol: holdingForm.symbol.trim(),
+      assetClass: holdingForm.assetClass,
+      quantity: Number(holdingForm.quantity),
+      averageCost: Number(holdingForm.averageCost || 0),
+      currentPrice:
+        holdingForm.currentPrice !== ''
+          ? Number(holdingForm.currentPrice)
+          : null,
+      currency: holdingForm.currency,
+      notes: holdingForm.notes.trim(),
+    }
+
     try {
       setHoldingSaving(true)
-      await addHolding({
-        name: holdingForm.name.trim(),
-        symbol: holdingForm.symbol.trim(),
-        assetClass: holdingForm.assetClass,
-        quantity: Number(holdingForm.quantity),
-        averageCost: Number(holdingForm.averageCost || 0),
-        currentPrice:
-          holdingForm.currentPrice !== ''
-            ? Number(holdingForm.currentPrice)
-            : null,
-        currency: holdingForm.currency,
-        notes: holdingForm.notes.trim(),
-      })
-      setNotice('Manual holding recorded.')
-      setShowHoldingForm(false)
-      setHoldingForm({
-        name: '',
-        symbol: '',
-        assetClass: 'stock',
-        quantity: '',
-        averageCost: '',
-        currentPrice: '',
-        currency: 'LKR',
-        notes: '',
-      })
+      if (editingHoldingId) {
+        await updateHolding(editingHoldingId, payload)
+        setNotice('Investment holding updated successfully.')
+      } else {
+        await addHolding(payload)
+        setNotice('Manual holding recorded.')
+      }
+      resetHoldingForm()
       if (onRefreshAll) await onRefreshAll()
     } catch (error) {
-      setHoldingError(error.message || 'Failed to add holding.')
+      setHoldingError(error.message || 'Failed to save holding.')
     } finally {
       setHoldingSaving(false)
     }
@@ -351,8 +413,13 @@ function AdvancedFinance({
                   type="button"
                   className="add-transaction-button"
                   onClick={() => {
-                    setShowAccForm(!showAccForm)
-                    setAccError('')
+                    if (showAccForm) {
+                      resetAccountForm()
+                    } else {
+                      setEditingAccountId(null)
+                      setShowAccForm(true)
+                      setAccError('')
+                    }
                   }}
                 >
                   {showAccForm ? '✕ Cancel' : '+ Add Account'}
@@ -362,7 +429,7 @@ function AdvancedFinance({
 
             {showAccForm && (
               <form className="transaction-form budget-form" onSubmit={handleCreateAccount}>
-                <h3>Add Account</h3>
+                <h3>{editingAccountId ? 'Edit Account' : 'Add Account'}</h3>
                 <div className="form-grid">
                   <div className="form-group">
                     <label>Account Name *</label>
@@ -525,13 +592,22 @@ function AdvancedFinance({
                     </div>
                     <div className="budget-card-footer">
                       <span className="budget-period-badge weekly">{acc.currency}</span>
-                      <button
-                        type="button"
-                        className="delete-transaction-button"
-                        onClick={() => handleDeleteAccount(acc)}
-                      >
-                        Delete
-                      </button>
+                      <div className="recurring-card-actions">
+                        <button
+                          type="button"
+                          className="edit-transaction-button"
+                          onClick={() => handleStartEditAccount(acc)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="delete-transaction-button"
+                          onClick={() => handleDeleteAccount(acc)}
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </div>
                   </article>
                 ))}
@@ -611,8 +687,13 @@ function AdvancedFinance({
                 type="button"
                 className="add-transaction-button"
                 onClick={() => {
-                  setShowHoldingForm(!showHoldingForm)
-                  setHoldingError('')
+                  if (showHoldingForm) {
+                    resetHoldingForm()
+                  } else {
+                    setEditingHoldingId(null)
+                    setShowHoldingForm(true)
+                    setHoldingError('')
+                  }
                 }}
               >
                 {showHoldingForm ? '✕ Cancel' : '+ Add Holding'}
@@ -621,7 +702,7 @@ function AdvancedFinance({
 
             {showHoldingForm && (
               <form className="transaction-form budget-form" onSubmit={handleCreateHolding}>
-                <h3>Add Manual Holding</h3>
+                <h3>{editingHoldingId ? 'Edit Investment Holding' : 'Add Manual Holding'}</h3>
                 <div className="form-grid">
                   <div className="form-group">
                     <label>Asset Name *</label>
@@ -815,6 +896,13 @@ function AdvancedFinance({
                           }}
                         >
                           Update Price
+                        </button>
+                        <button
+                          type="button"
+                          className="edit-transaction-button"
+                          onClick={() => handleStartEditHolding(h)}
+                        >
+                          Edit
                         </button>
                         <button
                           type="button"
