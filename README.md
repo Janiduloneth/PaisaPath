@@ -93,7 +93,7 @@ All `/api/*` routes (except `/api/health`, `/api/auth/register`, and `/api/auth/
 | Domain | Endpoints |
 | --- | --- |
 | Health | `GET /api/health`, `GET /api/health/ready` |
-| Auth | `POST /api/auth/register`, `POST /api/auth/login` |
+| Auth | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/change-password`, `POST /api/auth/logout-all` |
 | Transactions | `GET/POST /api/transactions` (optional `?page=&limit=`), `GET/PUT/DELETE /api/transactions/:id` |
 | Budgets | `GET/POST /api/budgets`, `GET/PUT/DELETE /api/budgets/:id` |
 | Notifications | `GET /api/notifications`, `POST /api/notifications/refresh`, `PATCH /api/notifications/read-all`, `PATCH /api/notifications/dismiss-all`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/:id/dismiss` |
@@ -126,9 +126,11 @@ npm --prefix client run build
 
 ---
 
-## Production Deployment & Backup Guide
+## Production Deployment, Security & Backup Guides
 
-See [DEPLOYMENT.md](./DEPLOYMENT.md) for the complete production hosting comparison, environment variable reference, MongoDB Atlas IP allowlist & backup strategy, AI runtime disclosure, and post-deploy verification checklist.
+- **[DEPLOYMENT.md](./DEPLOYMENT.md)** — Hosting architecture comparison (static-IP aware), complete redacted environment variable reference, CORS/HTTPS/proxy/readiness checklist, and post-deploy verification steps.
+- **[SECURITY.md](./SECURITY.md)** — Implemented security controls, JWT `tokenVersion` session revocation, incident review & step-by-step `MONGO_URI` / `JWT_SECRET` credential rotation runbook, and password-reset infrastructure scope.
+- **[BACKUP_AND_RECOVERY.md](./BACKUP_AND_RECOVERY.md)** — MongoDB Atlas `M10+` Cloud Backups/PITR, interim `M0`/`Flex` encrypted `mongodump` procedure, quarterly staging restore drill, and zero-downtime migration rules.
 
 Quick summary:
 1. **Backend Hosting (VPS with Static IP / Render Pro / Railway Pro / Cloud Run + Cloud NAT):**

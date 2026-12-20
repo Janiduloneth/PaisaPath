@@ -72,59 +72,57 @@
 
 ---
 
-## Production Setup & Operational Readiness Assessment
+## Pre-Production Engineering Mission (Stages 1 – 10 Completed Locally)
 
-### Local End-to-End Verification (User-Confirmed)
+### Local Live Verification (User-Confirmed Earlier)
 - MongoDB Atlas live connection: **VERIFIED**
 - `GET /api/health/ready`: **VERIFIED** (`ready=true`, `database=connected`)
 - Frontend Vite dev server, Login, and Dashboard load: **VERIFIED**
 - Expense transaction creation & persistence across browser refresh: **VERIFIED**
 
-### Completed Local Preparation (PASSED)
-1. **Repository & Remote Sync:** Branch `main` inspected at `aa0a83d`, synchronized with `origin/main` (local Safe Auto Git tooling files preserved untouched).
-2. **Environment Variable Presence & Format Audit (Redacted — Zero Secrets Exposed):**
-   - `server/.env`: Present with `MONGO_URI`, `PORT`, `JWT_SECRET` (128 chars). Production-only keys (`NODE_ENV=production`, `CLIENT_URL`, `TRUST_PROXY`) documented in `server/.env.example` and `DEPLOYMENT.md`.
-   - `client/.env`: Local fallback `http://localhost:5001` matches `client/.env.example`; `VITE_API_URL` required for production Vite builds.
-3. **Production Deployment Documentation (`DEPLOYMENT.md` & `README.md`):**
-   - Documented backend & frontend hosting requirements, static-egress-IP hosting comparison (avoiding `0.0.0.0/0`), complete redacted production environment variable reference, CORS/HTTPS/HSTS/`TRUST_PROXY`/health-readiness/error-handling verification, MongoDB Atlas IP & backup strategy, honest AI behavior disclosure, and post-deploy live verification checklist.
-   - Deferred platform-specific manifests (`vercel.json`, `render.yaml`, `Dockerfile`, etc.) until hosting platform selection is approved by the user.
-4. **Production Security & Config Hardening:**
-   - `server/config/db.js`: Timeouts (`serverSelectionTimeoutMS: 10000`, `socketTimeoutMS: 45000`, `maxPoolSize: 10`), runtime `error`/`disconnected` listeners, and credential redaction (`sanitizeMongoMessage`).
-   - `server/server.js`: Production startup guard requiring strong `JWT_SECRET` (32+ chars), production warning if `CLIENT_URL` is unset, `parseTrustProxy` hop-count support (`1`–`10` / `true`), and `SIGINT`/`SIGTERM` graceful HTTP + MongoDB shutdown.
-   - `server/app.js`: `GET /api/health` (liveness) + `GET /api/health/ready` (readiness `200`/`503`), wildcard (`*`) stripping in `getAllowedOrigins()`, fail-closed CORS in production, HSTS & security headers.
-5. **AI Integration Audit:**
-   - Verified `server/controllers/aiAssistantController.js` & `server/services/aiAssistantService.js`: runs 100% deterministically on-server using authenticated MongoDB records with zero outbound external LLM calls today. No external AI API key is required for launch; `AI_API_KEY` is documented as reserved/optional.
-6. **Dependency Vulnerability Audit (`npm audit`):**
-   - Backend production (`npm --prefix server audit --omit=dev`): **0 vulnerabilities**.
-   - Backend full (`npm --prefix server audit`): **2 moderate** dev-only advisories (`nodemon` → `minimatch`; excluded from production installs).
-   - Frontend (`npm --prefix client audit`): **0 vulnerabilities** (production & dev).
-7. **Automated Verification Gate:**
-   - Backend Automated Tests (`npm --prefix server test`): **70 / 70 PASSED** (22 suites)
-   - Backend JS Syntax Checks (`node --check`): **PASSED**
-   - Frontend Automated Tests (`npm --prefix client test`): **2 / 2 PASSED** (1 suite)
-   - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
-   - Frontend Production Build (`npm --prefix client run build`): **PASSED**
+### Completed Pre-Production Stages & Commits (All Pushed to `origin/main`)
+1. **Stage 1 — Complete Project Audit:** Exhaustive backend, database, security, financial calculation, AI, performance, frontend UX, and WCAG 2.1 AA accessibility audit completed across all `server/` and `client/` modules.
+2. **Stage 2 — Security Hardening & Rotation Guide (`64fab19`):**
+   - Server-side JWT session revocation (`User.tokenVersion`), `POST /api/auth/change-password`, `POST /api/auth/logout-all`.
+   - Constant-time dummy `bcrypt.compare` login timing mitigation; stronger registration password policy (8–72 bytes, letter + number).
+   - Transient DB fault isolation in `authMiddleware.js` (`503` vs `401`), generic `403` error handling fix, `Cache-Control: no-store` on `/api/*`, global `/api/*` rate limiter + per-user AI & password-change rate limiters, bounded AI dismissal array (`max 200`), and `isPlainObject` checks on payment bodies.
+   - Created `SECURITY.md` with exact zero-secret rotation runbook for previously exposed `MONGO_URI` and `JWT_SECRET`.
+3. **Stage 3 — Database Reliability & Backup Procedures (`0d0cfb2`):**
+   - Fixed 3 critical MongoDB `partialFilterExpression` unique index bugs (`$ne: null` → `$type: 'objectId'`) in `Transaction.js` and `Notification.js` so DB-level deduplication succeeds on live MongoDB Atlas.
+   - Added missing currency enums, min bounds, trims, and query indexes (`{ user, account }`, `{ user, goal }`, `{ user, fromAccount }`, `{ user, toAccount }`).
+   - Added atomic one-time bill payment guard, transfer compensating rollback & zero-decimal guard, delete cascades (bills → linked recurring rules, goals → linked savings plans, recurring rules → bill unlink), missing `PUT` fields (`dueDayOfMonth`, `symbol`/`assetClass`/`currency`, `lastValuedDate`), and MongoDB startup retry backoff + `reconnected` listener.
+   - Created `BACKUP_AND_RECOVERY.md` covering Atlas M10+ PITR, M0/Flex encrypted `mongodump`, staging restore drills, and migration safety.
+4. **Stages 4, 5 & 6 — Financial Accuracy, Functional QA & PaisaPath AI Honesty (`a5ea377`):**
+   - Fixed IEEE-754 decimal rounding (`1.005`, `-1.005`, `0.1 + 0.2`) and bounded exchange rates in `currencyUtils.js`; added `JPY` to `preferenceController.js`.
+   - Fixed strict calendar date validation (`2026-02-31` rejected) in `budgetDateUtils.js` and calendar-month debt payoff date stepping in `debtController.js`.
+   - Fixed cash-flow forecast double-counting of linked recurring bills and zero-income active debt DTI scoring bug in `financialIntelligenceController.js`.
+   - Updated `aiAssistantController.js` to honestly report `providerMode: 'deterministic_local_engine'` and `externalLlmActive: false` (zero outbound LLM calls). Fixed unreachable `n = 3` anomaly check, case-insensitive category grouping, and word-boundary category matching in `aiAssistantService.js`.
+   - Added `server/tests/financialAccuracy.test.js` covering financial precision, timezone/leap-year/month-end math, cash-flow non-double-counting, debt amortization, and AI accuracy.
+5. **Stages 7 & 8 — Performance, Scalability, Premium UI/UX & Accessibility (`4c1d46a`):**
+   - Backend: DB-level `.skip()`/`.limit()` + `countDocuments()` pagination on `GET /api/transactions`, skipped unnecessary budget-alert sync on `income`/`saving` creates/deletes, parallelized notification syncs (`Promise.all`), and scoped reminder queries to reminder types only.
+   - Frontend performance: Code-split 9 feature views via `React.lazy()` + `<Suspense>` (shrinking initial entry JS bundle from **382.93 kB → 277.16 kB**, ~28% smaller), moved Google Fonts from render-blocking CSS `@import` to `<link rel="preconnect">` in `index.html`, memoized financial aggregations, and fixed React `<StrictMode>` impure state updater for `unreadNotificationCount`.
+   - UX, Accuracy & WCAG 2.1 AA: Fixed broken Overview Edit button, wired Savings Goal `priority`/`horizon` inputs, filtered budget-only notifications on Budgets page, fixed bill/goal reminder copy in Notification Center, added Sign Out All Devices in profile menu, hardened CSV formula injection & print PDF metadata in `Reports.jsx`, surfaced `unpricedHoldingsCount` and estimated liabilities, replaced mobile dual-rail bug with full-width off-canvas drawer + Escape close, made desktop sidebar sticky, and upgraded button/text contrast to WCAG 2.1 AA across PaisaPath's dark-green & mint design system.
+6. **Stages 9 & 10 — Quality Gates & Documentation (Finalizing Now):**
+   - Updated `README.md`, `DEPLOYMENT.md`, `SECURITY.md`, `BACKUP_AND_RECOVERY.md`, `server/.env.example`, and `PAISAPATH_PROGRESS.md`.
 
-### Remaining Production Deployment & Operational Blockers (Awaiting User Decision / Access)
-1. **[APPROVAL REQUIRED — Next Action] Choose Hosting Platform & Billing Tier:**
-   - Select Frontend host (recommended: **Vercel** or **Cloudflare Pages**, free tier available) and Backend host with static outbound IPv4 for MongoDB Atlas (avoiding `0.0.0.0/0`):
-     - Low-cost dedicated static IP VPS (**DigitalOcean Droplet / AWS Lightsail / Hetzner**, ~$4–$6/mo) + Caddy HTTPS, **or**
-     - Managed PaaS with Dedicated Static IPs (**Render Pro + Dedicated IPs** or **Railway Pro** or **Google Cloud Run + Cloud NAT**).
-   - Once chosen, implement only the matching platform deployment config file(s).
-2. **External Provisioning & Production Secrets:**
-   - Provision chosen frontend/backend hosts, configure HTTPS custom domains (if desired), and populate production env vars (`NODE_ENV=production`, `MONGO_URI` with least-privilege DB user, `JWT_SECRET`, `CLIENT_URL`, `TRUST_PROXY`, `VITE_API_URL`) inside host secret managers.
-3. **MongoDB Atlas Production Network Access & Backups:**
-   - Replace temporary developer IP with production backend static egress IP(s) (or Private Endpoint/VPC Peering on Atlas M10+). Never use `0.0.0.0/0`.
-   - Enable automated MongoDB Atlas Cloud Backups / PITR (M10+) or scheduled encrypted `mongodump` backups (if temporarily on M0/Flex).
-4. **Live Production Smoke Verification:**
-   - Verify live `GET https://<api>/api/health/ready`, CORS allowlist/rejection, HSTS/HTTPS, login/auth, transaction persistence, and rate-limit headers against actual live URLs before marking production launch complete.
-5. **UI/UX Redesign & Visual Audit (Explicitly Deferred):**
-   - Deferred until production deployment is verified.
+### Final Pre-Deployment Quality Gate Results (Offline Automated vs. Live)
+- **Offline Automated Checks (All Executed & PASSED):**
+  - Backend automated tests (`npm --prefix server test`): **76 / 76 PASSED** (23 suites — includes security, auth revocation, DB/API validation, financial accuracy, AI safety)
+  - Backend JS syntax checks (`node --check`): **PASSED**
+  - Frontend automated tests (`npm --prefix client test`): **2 / 2 PASSED** (1 suite)
+  - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
+  - Frontend production build (`npm --prefix client run build`): **PASSED** (code-split entry `277.16 kB` / `82.47 kB` gzip)
+  - Backend production dependency audit (`npm --prefix server audit --omit=dev`): **0 vulnerabilities**
+  - Backend full dependency audit (`npm --prefix server audit`): **2 moderate** (dev-only `nodemon` → `minimatch`, excluded from production)
+  - Frontend dependency audit (`npm --prefix client audit`): **0 vulnerabilities**
+- **Live External Checks (NOT DEPLOYED YET — Awaiting User Action/Approval):**
+  - Production hosting provisioning & live HTTPS smoke tests: **NOT YET DEPLOYED** (explicitly paused per user instruction)
+  - Credential rotation (`MONGO_URI` & `JWT_SECRET`): **REQUIRES USER ACTION** (see `SECURITY.md`)
 
 ---
 
-## Outstanding Blockers & External Requirements
+## Outstanding Pre-Launch Human Actions (Before Deployment)
 
-- **Hosting Platform Choice & Billing Approval (Active Blocker):** User approval required before creating any cloud hosting accounts, paid tiers, static IPs, or platform-specific deployment manifests.
-- **MongoDB Atlas Production Tier & Network Access:** Requires production backend static outbound IP(s) to allowlist in Atlas (no `0.0.0.0/0`) and backup policy confirmation (M10+ Cloud Backups vs. M0/Flex encrypted `mongodump`).
-- **External AI Provider Key (Not Required for Launch):** PaisaPath AI operates deterministically on-server without external API calls.
+1. **Rotate Exposed Credentials (`SECURITY.md`):** Rotate MongoDB Atlas database user password (`readWrite` on `paisapath` only) and generate a fresh 48-byte `JWT_SECRET` in local `server/.env` and future production secret managers.
+2. **Approve Hosting Platform & Billing Tier (`DEPLOYMENT.md`):** Confirm chosen Frontend host (Vercel / Cloudflare Pages) and static-outbound-IP Backend host (VPS with static IPv4, Render Pro + Dedicated IPs, Railway Pro, or Cloud Run + Cloud NAT) plus MongoDB Atlas backup tier (`M10+` Cloud Backups/PITR vs. interim encrypted `mongodump`).
+3. **Deploy & Run Live HTTPS Verification:** Only after your approval, add platform-specific deployment config, allowlist production static egress IP(s) in Atlas (never `0.0.0.0/0`), and verify all live HTTPS URLs.
