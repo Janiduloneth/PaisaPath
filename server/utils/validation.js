@@ -6,6 +6,19 @@ const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 export const TRANSACTION_TYPES = Object.freeze(['income', 'expense', 'saving']);
 export const BUDGET_PERIODS = Object.freeze(['monthly', 'weekly']);
 export const BUDGET_SCOPES = Object.freeze(['overall', 'category']);
+export const RECURRING_FREQUENCIES = Object.freeze([
+  'daily',
+  'weekly',
+  'monthly',
+  'yearly',
+]);
+export const RECURRING_TRANSACTION_TYPES = Object.freeze(['income', 'expense']);
+export const RECURRING_STATUSES = Object.freeze([
+  'active',
+  'paused',
+  'cancelled',
+  'completed',
+]);
 
 export const MAX_AMOUNT = 1_000_000_000_000; // 1 trillion upper safety bound
 const MIN_YEAR = 1900;
@@ -226,6 +239,87 @@ export const parseBudgetScope = (value) => {
   }
 
   return { value: normalized };
+};
+
+export const parseRecurringFrequency = (value) => {
+  if (typeof value !== 'string') {
+    return {
+      error: 'Frequency must be daily, weekly, monthly, or yearly.',
+    };
+  }
+
+  const normalized = value.trim().toLowerCase();
+
+  if (!RECURRING_FREQUENCIES.includes(normalized)) {
+    return {
+      error: 'Frequency must be daily, weekly, monthly, or yearly.',
+    };
+  }
+
+  return { value: normalized };
+};
+
+export const parseRecurringTransactionType = (value) => {
+  if (typeof value !== 'string') {
+    return {
+      error: 'Recurring transaction type must be income or expense.',
+    };
+  }
+
+  const normalized = value.trim().toLowerCase();
+
+  if (!RECURRING_TRANSACTION_TYPES.includes(normalized)) {
+    return {
+      error: 'Recurring transaction type must be income or expense.',
+    };
+  }
+
+  return { value: normalized };
+};
+
+export const parseDateKeyString = (
+  value,
+  fieldLabel,
+  { allowNull = false } = {}
+) => {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+    if (allowNull) {
+      return { value: null };
+    }
+    return { error: `${fieldLabel} must be a valid YYYY-MM-DD date.` };
+  }
+
+  if (typeof value !== 'string') {
+    return { error: `${fieldLabel} must be a valid YYYY-MM-DD date.` };
+  }
+
+  const trimmed = value.trim();
+  const match = DATE_ONLY_PATTERN.exec(trimmed);
+
+  if (!match) {
+    return { error: `${fieldLabel} must be formatted as YYYY-MM-DD.` };
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+
+  if (year < MIN_YEAR || year > MAX_YEAR) {
+    return {
+      error: `${fieldLabel} must be between ${MIN_YEAR} and ${MAX_YEAR}.`,
+    };
+  }
+
+  const checkDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    checkDate.getUTCFullYear() !== year ||
+    checkDate.getUTCMonth() !== month - 1 ||
+    checkDate.getUTCDate() !== day
+  ) {
+    return { error: `${fieldLabel} must be a valid calendar date.` };
+  }
+
+  return { value: trimmed };
 };
 
 export const parseDateValue = (

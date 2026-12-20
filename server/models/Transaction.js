@@ -42,9 +42,33 @@ const transactionSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+
+    // Optional links for idempotent recurring transaction generation (backward-compatible)
+    recurringRule: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'RecurringTransaction',
+      default: null,
+    },
+
+    occurrenceKey: {
+      type: String,
+      default: null,
+    },
   },
   {
     timestamps: true,
+  }
+);
+
+// Prevent duplicate auto-generated transactions for the same user, recurring rule, and Asia/Colombo date
+transactionSchema.index(
+  { user: 1, recurringRule: 1, occurrenceKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      recurringRule: { $exists: true, $ne: null },
+      occurrenceKey: { $type: 'string', $gt: '' },
+    },
   }
 );
 

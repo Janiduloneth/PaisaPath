@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import Auth from './Auth'
 import Budgets from './Budgets'
+import RecurringTransactions from './RecurringTransactions'
 import NotificationCenter from './NotificationCenter'
 import SpendingInsights from './SpendingInsights'
 import Reports from './Reports'
@@ -26,6 +27,7 @@ import {
   markAllNotificationsRead,
   dismissNotification,
   dismissAllNotifications,
+  getRecurringTransactions,
 } from './api/api'
 import {
   getDateKey,
@@ -51,10 +53,12 @@ function App() {
     setGoalsLoading(true)
     setBudgetsLoading(true)
     setNotificationsLoading(true)
+    setRecurringLoading(true)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
     setNotificationsLoadError('')
+    setRecurringLoadError('')
     setCurrentUser(getCurrentUser())
   }
 
@@ -65,14 +69,18 @@ function App() {
     setBudgets([])
     setNotifications([])
     setUnreadNotificationCount(0)
+    setRecurringRules([])
+    setRecurringSummary(null)
     setLoading(false)
     setGoalsLoading(false)
     setBudgetsLoading(false)
     setNotificationsLoading(false)
+    setRecurringLoading(false)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
     setNotificationsLoadError('')
+    setRecurringLoadError('')
     setShowProfileMenu(false)
     setShowForm(false)
     setEditingId(null)
@@ -187,6 +195,14 @@ function App() {
   )
   const [notificationsLoadError, setNotificationsLoadError] = useState('')
 
+  // Recurring Transactions State
+  const [recurringRules, setRecurringRules] = useState([])
+  const [recurringSummary, setRecurringSummary] = useState(null)
+  const [recurringLoading, setRecurringLoading] = useState(() =>
+    Boolean(getToken() && getCurrentUser())
+  )
+  const [recurringLoadError, setRecurringLoadError] = useState('')
+
   // All-time totals
   const totalIncome = transactions
     .filter((item) => item.type === 'income')
@@ -252,6 +268,7 @@ function App() {
   const menu = [
     { name: 'Overview', icon: '▦' },
     { name: 'Transactions', icon: '↔' },
+    { name: 'Recurring', icon: '↻' },
     { name: 'Budgets', icon: '◔' },
     { name: 'Savings Goals', icon: '◎' },
     { name: 'Spending Insights', icon: '◷' },
@@ -398,6 +415,32 @@ useEffect(() => {
     await refreshBudgetAlerts()
   }
 
+  const refreshRecurringAndLinkedData = async () => {
+    if (!getToken()) return
+
+    setRecurringLoadError('')
+    try {
+      const result = await getRecurringTransactions()
+      setRecurringRules(result.rules)
+      setRecurringSummary(result.summary)
+    } catch (error) {
+      setRecurringLoadError(
+        error.message || 'Failed to load recurring transactions.'
+      )
+    }
+
+    try {
+      const updatedTransactions = await getTransactions()
+      setTransactions(updatedTransactions)
+    } catch (error) {
+      setTransactionLoadError(
+        error.message || 'Failed to refresh transactions.'
+      )
+    }
+
+    await refreshBudgets()
+  }
+
   const handleMarkNotificationRead = async (id, isRead = true) => {
     try {
       const updated = await markNotificationRead(id, isRead)
@@ -525,6 +568,45 @@ useEffect(() => {
     }
 
     loadNotifications()
+
+    return () => {
+      isActive = false
+    }
+  }, [currentUser])
+
+  // Load Recurring Transactions
+  useEffect(() => {
+    let isActive = true
+
+    if (!currentUser || !getToken()) {
+      return
+    }
+
+    const loadRecurring = async () => {
+      setRecurringLoading(true)
+      setRecurringLoadError('')
+
+      try {
+        const result = await getRecurringTransactions()
+
+        if (isActive) {
+          setRecurringRules(result.rules)
+          setRecurringSummary(result.summary)
+        }
+      } catch (error) {
+        if (isActive) {
+          setRecurringLoadError(
+            error.message || 'Failed to load recurring transactions.'
+          )
+        }
+      } finally {
+        if (isActive) {
+          setRecurringLoading(false)
+        }
+      }
+    }
+
+    loadRecurring()
 
     return () => {
       isActive = false
@@ -1693,6 +1775,17 @@ useEffect(() => {
 
 {activePage === 'Transactions' && renderTransactions()}
 
+{activePage === 'Recurring' && (
+  <RecurringTransactions
+    rules={recurringRules}
+    summary={recurringSummary}
+    transactions={transactions}
+    loading={recurringLoading}
+    loadError={recurringLoadError}
+    onRefreshAll={refreshRecurringAndLinkedData}
+  />
+)}
+
 {activePage === 'Budgets' && (
   <Budgets
     budgets={budgets}
@@ -1719,6 +1812,7 @@ useEffect(() => {
 {![
   'Overview',
   'Transactions',
+  'Recurring',
   'Budgets',
   'Savings Goals',
   'Spending Insights',

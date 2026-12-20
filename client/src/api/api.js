@@ -331,3 +331,75 @@ export const dismissAllNotifications = async () => {
     method: 'PATCH',
   });
 };
+
+// ======================================
+// RECURRING TRANSACTIONS API
+// ======================================
+
+// Get All Recurring Transactions
+export const getRecurringTransactions = async () => {
+  const data = await apiRequest('/api/recurring-transactions');
+
+  return {
+    rules: Array.isArray(data.data) ? data.data : [],
+    summary: data.summary || null,
+    generatedCount: Number(data.generatedCount) || 0,
+  };
+};
+
+// Create Recurring Transaction
+export const addRecurringTransaction = async (rule) => {
+  return await apiRequest('/api/recurring-transactions', {
+    method: 'POST',
+    body: JSON.stringify(rule),
+  });
+};
+
+// Update Recurring Transaction
+export const updateRecurringTransaction = async (id, rule) => {
+  const data = await apiRequest(`/api/recurring-transactions/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(rule),
+  });
+
+  return data.data;
+};
+
+// Pause Recurring Transaction
+export const pauseRecurringTransaction = async (id) => {
+  const data = await apiRequest(`/api/recurring-transactions/${id}/pause`, {
+    method: 'PATCH',
+  });
+
+  return data.data;
+};
+
+// Resume Recurring Transaction
+export const resumeRecurringTransaction = async (id) => {
+  return await apiRequest(`/api/recurring-transactions/${id}/resume`, {
+    method: 'PATCH',
+  });
+};
+
+// Cancel Recurring Transaction
+export const cancelRecurringTransaction = async (id) => {
+  const data = await apiRequest(`/api/recurring-transactions/${id}/cancel`, {
+    method: 'PATCH',
+  });
+
+  return data.data;
+};
+
+// Delete Recurring Transaction
+export const deleteRecurringTransaction = async (id) => {
+  return await apiRequest(`/api/recurring-transactions/${id}`, {
+    method: 'DELETE',
+  });
+};
+
+// Process Due Recurring Transactions Now
+export const processRecurringTransactions = async () => {
+  return await apiRequest('/api/recurring-transactions/process', {
+    method: 'POST',
+  });
+};

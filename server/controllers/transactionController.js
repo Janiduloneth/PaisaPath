@@ -1,6 +1,7 @@
 
 import Transaction from '../models/Transaction.js';
 import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
+import { processDueRecurringTransactions } from '../services/recurringTransactionService.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -126,6 +127,12 @@ export const createTransaction = async (req, res) => {
 // Get All Transactions
 export const getTransactions = async (req, res) => {
   try {
+    try {
+      await processDueRecurringTransactions(req.user._id);
+    } catch (recurringError) {
+      console.error('RECURRING SYNC ERROR:', recurringError.message);
+    }
+
     const transactions = await Transaction.find({
       user: req.user._id,
     }).sort({
