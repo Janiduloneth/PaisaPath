@@ -124,9 +124,35 @@ export const createTransaction = async (req, res) => {
   }
 };
 
-// Get All Transactions
+// Get All Transactions (supports optional ?page=1&limit=50 pagination)
 export const getTransactions = async (req, res) => {
   try {
+    const hasPagination =
+      req.query?.page !== undefined || req.query?.limit !== undefined;
+    let page = 1;
+    let limit = 50;
+
+    if (hasPagination) {
+      if (req.query?.page !== undefined) {
+        page = Number(req.query.page);
+        if (!Number.isInteger(page) || page < 1) {
+          return res.status(400).json({
+            success: false,
+            message: 'Page must be a positive integer.',
+          });
+        }
+      }
+      if (req.query?.limit !== undefined) {
+        limit = Number(req.query.limit);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+          return res.status(400).json({
+            success: false,
+            message: 'Limit must be an integer between 1 and 200.',
+          });
+        }
+      }
+    }
+
     try {
       await processDueRecurringTransactions(req.user._id);
     } catch (recurringError) {
@@ -140,10 +166,30 @@ export const getTransactions = async (req, res) => {
       createdAt: -1,
     });
 
+    const list = Array.isArray(transactions) ? transactions : [];
+
+    if (hasPagination) {
+      const total = list.length;
+      const startIndex = (page - 1) * limit;
+      const paginated = list.slice(startIndex, startIndex + limit);
+
+      return res.status(200).json({
+        success: true,
+        count: paginated.length,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        },
+        data: paginated,
+      });
+    }
+
     return res.status(200).json({
       success: true,
-      count: transactions.length,
-      data: transactions,
+      count: list.length,
+      data: list,
     });
   } catch (error) {
     console.error('GET TRANSACTIONS ERROR:', error.message);

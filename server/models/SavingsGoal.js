@@ -59,6 +59,8 @@ const savingsGoalSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+savingsGoalSchema.index({ user: 1, createdAt: -1 });
+
 const SavingsGoal = mongoose.model(
   'SavingsGoal',
   savingsGoalSchema

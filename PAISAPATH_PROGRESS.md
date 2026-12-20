@@ -57,29 +57,39 @@
   3. **Personalized Dashboard & Mobile UX** — User-configurable Overview sections, Quick Actions bar, Upcoming Reminders summary, and touch-friendly slide-out mobile navigation drawer.
 
 ### Phase 7 — Advanced Finance (Completed)
+- **Completed:** (`0d4426d`, pushed to `origin/main`)
+  1. **Multiple Accounts & Double-Count-Proof Transfers** (`Account`, `AccountTransfer`, `/api/accounts`) — Multi-account tracking with per-currency balances and transfers excluded from income/expense totals.
+  2. **Multiple Currencies** (`currencyUtils.js`) — LKR, USD, EUR, GBP, INR, AUD, SGD, and zero-decimal JPY with explicit exchange-rate transparency (`isConvertedEstimate`).
+  3. **Financial Goal Planning** — `SavingsGoal` priority (`low | medium | high`) and horizon (`short_term | medium_term | long_term`) planning metadata + Goal Planner view.
+  4. **Manual Investment Portfolio Tracking** (`InvestmentHolding`, `/api/investments`) — Manual holdings valuation & unrealized gain/loss without inventing live market prices or executing brokerage orders.
+
+### Phase 8 — Professional Product Launch (Completed)
 - **Completed:** *(committing now)*
-  1. **Multiple Accounts & Double-Count-Proof Transfers** (`Account`, `AccountTransfer`, `/api/accounts`) — Supports cash, bank, digital wallet, credit, and investment accounts with native per-currency balance summaries and transfers excluded from income/expense totals to prevent double-counting.
-  2. **Multiple Currencies** (`currencyUtils.js`) — Supports LKR, USD, EUR, GBP, INR, AUD, SGD, and zero-decimal JPY with explicit exchange-rate conversions clearly marked as estimates (`isConvertedEstimate`).
-  3. **Financial Goal Planning** — Extended `SavingsGoal` with optional `priority` (`low | medium | high`) and `horizon` (`short_term | medium_term | long_term`) planning metadata and prioritized Goal Planner view.
-  4. **Manual Investment Portfolio Tracking** (`InvestmentHolding`, `/api/investments`) — Manual asset holdings with cost basis and user-supplied valuation gain/loss (never fabricates live market prices or executes trades), frontend `Accounts & Portfolio` page, and 4 automated backend tests.
+  1. **Advanced Security** — Hardened HTTP headers (`Permissions-Policy`, `Cross-Origin-Resource-Policy`, `Content-Security-Policy`, production `Strict-Transport-Security`), per-IP rate limiting on `/api/ai/query`, JWT auth & per-user ownership isolation across all routes.
+  2. **Performance & Pagination** — Compound MongoDB query indexes on `Transaction` and `SavingsGoal`, backward-compatible optional pagination (`?page=&limit=`) on `GET /api/transactions`.
+  3. **Accessibility** — Skip-to-main-content link, `#main-content` landmark, visible `:focus-visible` keyboard focus rings, touch-friendly mobile navigation.
+  4. **Deployment Readiness & CI** — Structured `GET /api/health` readiness endpoint, GitHub Actions CI workflow (`.github/workflows/ci.yml`), frontend unit test suite (`npm --prefix client test`), backend launch readiness tests, and complete production `README.md` (architecture, API reference, setup, backup/recovery, deployment).
 
 ---
 
-## Current Phase & Active Task
+## Current Phase & Final Status
 
-- **Current Phase:** Phase 8 — Professional Product Launch
-- **Active Task:** Security hardening, health check & pagination, accessibility improvements, GitHub Actions CI, frontend & backend test coverage, complete README/API/Architecture/Deployment documentation, and final release audit
-- **Next Phase After Current:** Final Production Readiness Release Report
+- **Roadmap Status:** Phases 1 – 8 Implemented, Verified, and Pushed to `origin/main`
+- **Next Operational Steps (External / Production Environment):**
+  1. Whitelist production backend egress IP(s) in MongoDB Atlas Network Access and run live Atlas smoke tests against `/api/health`, auth, and core CRUD endpoints.
+  2. Run `npm audit` on `server` and `client` in an online environment to check transitive package advisories before public launch.
+  3. Configure production environment variables (`MONGO_URI`, `JWT_SECRET`, `CLIENT_URL`, `TRUST_PROXY=1`, `VITE_API_URL`, optional `AI_API_KEY`) and enable automated MongoDB Atlas Cloud Backups.
 
 ---
 
-## Latest Verification Baseline (Phase 7 Complete — Advanced Finance)
+## Final Verification Results (Phase 8 Complete)
 
-- Backend Automated Tests (`npm --prefix server test`): **65 / 65 PASSED** (21 suites)
+- Backend Automated Tests (`npm --prefix server test`): **67 / 67 PASSED** (22 suites)
 - Backend JS Syntax Checks (`node --check`): **PASSED**
+- Frontend Automated Tests (`npm --prefix client test`): **2 / 2 PASSED** (1 suite)
 - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
 - Frontend Production Build (`npm --prefix client run build`): **PASSED**
-- Live MongoDB Atlas / Browser E2E: **NOT TESTED** (Atlas IP whitelist external restriction; Chrome DevTools not attached)
+- Live MongoDB Atlas Connectivity, Live Browser E2E, Online `npm audit`, & Cloud Host Smoke Tests: **NOT TESTED** (Atlas IP whitelist, Chrome DevTools, and online npm registry/cloud hosts unavailable in sandboxed local session)
 
 ---
 

@@ -2202,6 +2202,10 @@ useEffect(() => {
   // Main Dashboard
   return (
     <div className="app">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       {mobileNavOpen && (
         <div
           className="mobile-nav-backdrop"
@@ -2280,7 +2284,7 @@ useEffect(() => {
         </div>
       </aside>
 
-      <main className="main-content">
+      <main id="main-content" className="main-content" tabIndex={-1}>
         <header className="topbar">
           <div className="topbar-title-block">
             <button

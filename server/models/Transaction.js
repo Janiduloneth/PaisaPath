@@ -84,6 +84,10 @@ const transactionSchema = new mongoose.Schema(
   }
 );
 
+// Query optimization indexes for per-user dashboards, budgets, and reports
+transactionSchema.index({ user: 1, date: -1 });
+transactionSchema.index({ user: 1, type: 1, date: -1 });
+
 // Prevent duplicate auto-generated transactions for the same user, recurring rule, and Asia/Colombo date
 transactionSchema.index(
   { user: 1, recurringRule: 1, occurrenceKey: 1 },
