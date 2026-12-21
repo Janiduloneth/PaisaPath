@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
-import connectDB from './config/db.js';
+import connectDB, { sanitizeMongoMessage } from './config/db.js';
 import app, { getAllowedOrigins, parseTrustProxy } from './app.js';
 
 dotenv.config({ path: new URL('./.env', import.meta.url) });
@@ -54,7 +54,10 @@ const gracefulShutdown = (signal) => {
       }
       process.exit(0);
     } catch (err) {
-      console.error('Error closing MongoDB connection:', err?.message || 'Unknown error');
+      console.error(
+        'Error closing MongoDB connection:',
+        sanitizeMongoMessage(err?.message)
+      );
       process.exit(1);
     }
   };
@@ -78,6 +81,6 @@ connectDB()
     });
   })
   .catch((error) => {
-    console.error('Fatal startup error:', error?.message || 'Unknown error');
+    console.error('Fatal startup error:', sanitizeMongoMessage(error?.message));
     process.exit(1);
   });

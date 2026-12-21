@@ -14,7 +14,7 @@ All PaisaPath collections enforce per-user ownership (`user: ObjectId`, required
 | --- | --- | --- |
 | `users` | `{ email: 1 }` (unique) | Prevents duplicate user accounts; supports `tokenVersion` revocation |
 | `transactions` | `{ user: 1, date: -1 }`, `{ user: 1, type: 1, date: -1 }`, `{ user: 1, account: 1 }`, unique partial `{ user, recurringRule, occurrenceKey }` (`recurringRule: { $type: 'objectId' }`) | Fast user dashboards/budgets/reports + DB-level idempotency for recurring transactions |
-| `budgets` | Unique `{ user, period, scope, categoryNormalized }` | Prevents duplicate budgets for the same user, period, and category |
+| `budgets` | Unique `{ user, period, categoryKey }` | Prevents duplicate budgets for the same user, period, and category (case-insensitive) |
 | `notifications` | Unique partial `{ user, budget, periodKey, thresholdKey }` (`budget: { $type: 'objectId' }`), unique partial `{ user, goal, thresholdKey }` (`goal: { $type: 'objectId' }`), unique partial `{ user, reminderKey }` | Prevents duplicate budget alerts, goal milestones, and bill/goal reminders |
 | `savingsgoals` | `{ user: 1, createdAt: -1 }` | Fast user goal loading; linked plans cancelled on goal deletion |
 | `savingsplans` | `{ user: 1, status: 1, nextContributionDate: 1 }`, `{ user: 1, goal: 1 }` | Fast due-plan queries & goal-delete cascade |
@@ -41,17 +41,27 @@ All PaisaPath collections enforce per-user ownership (`user: ObjectId`, required
 - **Target RPO / RTO:** RPO ≤ 5 minutes (with PITR) / RTO ≤ 30 minutes.
 
 ### Option B — Interim Shared Tier (`M0` / `Flex`) Encrypted Logical Backups
-Atlas Free (`M0`) does not include automated Cloud Backups or PITR. Before upgrading to `M10+`, run scheduled encrypted `mongodump` backups from a trusted host (using a dedicated read-only backup DB user and environment variable `$BACKUP_MONGO_URI`):
+Atlas Free (`M0`) does not include automated Cloud Backups or PITR. Before upgrading to `M10+`, run scheduled encrypted `mongodump` backups from a trusted host **outside the Git repository** (using a dedicated read-only backup DB user, `umask 077` / `0600` file permissions, SHA-256 verification, and environment variables `$BACKUP_MONGO_URI` + `$BACKUP_PASSPHRASE`):
 
 ```bash
-# Non-destructive read-only archive backup (never hardcode credentials)
+# Always write backups outside the repository with owner-only permissions
+umask 077
+mkdir -p "$HOME/paisapath-backups" && chmod 700 "$HOME/paisapath-backups"
 TIMESTAMP=$(date -u +"%Y%m%dT%H%M%SZ")
-mongodump --uri="$BACKUP_MONGO_URI" --archive="paisapath-${TIMESTAMP}.archive.gz" --gzip
+ARCHIVE="$HOME/paisapath-backups/paisapath-${TIMESTAMP}.archive.gz"
 
-# Encrypt archive before uploading to private object storage (e.g., S3 / R2 / GCS with versioning)
-gpg --symmetric --cipher-algo AES256 "paisapath-${TIMESTAMP}.archive.gz"
-rm -f "paisapath-${TIMESTAMP}.archive.gz"
+# 1. Non-destructive read-only archive backup (never hardcode credentials)
+mongodump --uri="$BACKUP_MONGO_URI" --archive="$ARCHIVE" --gzip
+shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256"
+
+# 2. Encrypt archive before uploading to private object storage (plain MongoDB dumps contain user emails, transaction records, and password hashes)
+openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+  -in "$ARCHIVE" -out "${ARCHIVE}.enc" -pass env:BACKUP_PASSPHRASE
+chmod 600 "${ARCHIVE}.enc" "${ARCHIVE}.sha256"
+rm -f "$ARCHIVE"
 ```
+
+> **Git Safety:** Never store `.archive`, `.archive.gz`, `.enc`, `.gpg`, `.bson`, `dump/`, or `backups/` inside the repository tree. Add those patterns to `.gitignore` before running any local dump commands.
 
 ---
 
@@ -64,13 +74,18 @@ rm -f "paisapath-${TIMESTAMP}.archive.gz"
    - *Atlas M10+:* Use **Atlas Console → Backup → Restore → Choose Staging Cluster**.
    - *Encrypted `mongodump` Archive:*
      ```bash
-     gpg --decrypt paisapath-<TIMESTAMP>.archive.gz.gpg > restore.archive.gz
-     mongorestore --uri="$STAGING_MONGO_URI" --archive="restore.archive.gz" --gzip --nsFrom="paisapath.*" --nsTo="paisapath_restore_verify.*"
+     umask 077
+     openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+       -in "paisapath-<TIMESTAMP>.archive.gz.enc" -out restore.archive.gz -pass env:BACKUP_PASSPHRASE
+     shasum -a 256 restore.archive.gz # Compare with recorded .sha256 checksum
+     mongorestore --uri="$STAGING_MONGO_URI" --archive="restore.archive.gz" --gzip \
+       --nsFrom="paisapath.*" --nsTo="paisapath_restore_verify.*"
      rm -f restore.archive.gz
      ```
 3. **Verify Restored Integrity:**
-   - Compare document counts across `users`, `transactions`, `budgets`, `savingsgoals`, `accounts`, `accounttransfers`, `bills`, `debts`, `networthitems`, and `investmentholdings`.
+   - Compare document and index counts across all 15 collections: `users`, `transactions`, `accounts`, `accounttransfers`, `budgets`, `savingsgoals`, `billsubscriptions`, `recurringtransactions`, `investmentholdings`, `debtaccounts`, `networthitems`, `networthsnapshots`, `notifications`, `savingsplans`, and `userpreferences`.
    - Start a staging API instance against the restored database and verify `GET /api/health/ready` (`200`) and read-only financial totals.
+   - *Decimal Precision Note:* All 15 PaisaPath Mongoose schemas currently store monetary values as IEEE-754 `Number` guarded by cent-safe rounding (`roundForCurrency` / `roundMoney`), which is exact for currency values well within `±9 × 10^13` major units. BSON `Decimal128` round-trip fidelity through `mongodump`/`mongorestore` has also been independently verified should future high-precision ledger migrations adopt `Decimal128`.
 4. **Promote / Cut Over Safely:** Only after staging verification passes, execute production cutover (Atlas point-in-time restore or controlled maintenance-window switch) and immediately verify `GET /api/health/ready` and core read/write smoke checks.
 
 ---

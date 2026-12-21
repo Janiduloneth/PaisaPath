@@ -1,6 +1,7 @@
 
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import { sanitizeMongoMessage } from '../config/db.js';
 import { isValidObjectId } from '../utils/validation.js';
 
 // Protect Routes
@@ -58,7 +59,10 @@ const protect = async (req, res, next) => {
     try {
       user = await User.findById(decoded.id).select('-password');
     } catch (dbError) {
-      console.error('Authentication database error:', dbError.message);
+      console.error(
+        'Authentication database error:',
+        sanitizeMongoMessage(dbError?.message)
+      );
       return res.status(503).json({
         success: false,
         message: 'Authentication service is temporarily unavailable. Please try again.',
