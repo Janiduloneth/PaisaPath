@@ -11,6 +11,7 @@ import {
   getNextOccurrenceAfter,
   parseDateKey,
 } from '../utils/recurringDateUtils.js';
+import { roundCurrency } from '../utils/currencyUtils.js';
 import {
   BILL_KINDS,
   isPlainObject,
@@ -25,7 +26,6 @@ import {
 } from '../utils/validation.js';
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
-const roundCurrency = (value) => Math.round(value * 100) / 100;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
 const BILL_STATUS_FILTERS = Object.freeze(['all', 'unpaid', 'paid', 'overdue', 'due_soon']);

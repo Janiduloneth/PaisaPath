@@ -5,6 +5,7 @@ import {
   getBudgetPeriodRange,
   isDateInBudgetRange,
 } from '../utils/budgetDateUtils.js';
+import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -15,10 +16,6 @@ import {
 } from '../utils/validation.js';
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
-
-const roundCurrency = (value) => Math.round(value * 100) / 100;
-
-const roundPercentage = (value) => Math.round(value * 10) / 10;
 
 const normalizeCategoryValue = (value) =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';

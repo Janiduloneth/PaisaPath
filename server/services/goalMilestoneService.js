@@ -1,9 +1,8 @@
 import mongoose from 'mongoose';
 import SavingsGoal from '../models/SavingsGoal.js';
 import Notification from '../models/Notification.js';
+import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
 
-const roundCurrency = (value) => Math.round(value * 100) / 100;
-const roundPercentage = (value) => Math.round(value * 10) / 10;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
 const formatAmount = (amount) =>

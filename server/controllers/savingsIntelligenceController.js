@@ -10,16 +10,19 @@ import {
   parseDateKey,
 } from '../utils/recurringDateUtils.js';
 import { estimateMonthlyBillingCost } from './billController.js';
+import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
 
-const roundCurrency = (value) => Math.round(value * 100) / 100;
-const roundPercent = (value) => Math.round(value * 10) / 10;
+const roundPercent = roundPercentage;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
-const formatRs = (amount) =>
-  `Rs. ${Number(amount || 0).toLocaleString('en-US', {
+const formatRs = (amount) => {
+  const rounded = roundCurrency(amount);
+  const sign = rounded < 0 ? '-' : '';
+  return `${sign}Rs. ${Math.abs(rounded).toLocaleString('en-US', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
   })}`;
+};
 
 const getRecentMonthKeySet = (todayKey, monthCount = 3) => {
   const parts = parseDateKey(todayKey);
@@ -75,8 +78,13 @@ export const computeSavingsIntelligence = ({
       recentIncome += amount;
     } else if (tx.type === 'expense') {
       recentExpenses += amount;
-      const cat = (tx.category || 'Other').trim() || 'Other';
-      expenseByCategory.set(cat, (expenseByCategory.get(cat) || 0) + amount);
+      const rawCat = (tx.category || 'Other').trim() || 'Other';
+      const catKey = rawCat.toLowerCase();
+      const prev = expenseByCategory.get(catKey);
+      expenseByCategory.set(catKey, {
+        category: prev?.category || rawCat,
+        total: (prev?.total || 0) + amount,
+      });
     } else if (tx.type === 'saving') {
       recentSavings += amount;
     }
@@ -152,8 +160,8 @@ export const computeSavingsIntelligence = ({
       });
     }
 
-    const sortedCategories = Array.from(expenseByCategory.entries())
-      .map(([category, total]) => ({
+    const sortedCategories = Array.from(expenseByCategory.values())
+      .map(({ category, total }) => ({
         category,
         monthlyAvg: roundCurrency(total / divisor),
       }))

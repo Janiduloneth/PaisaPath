@@ -36,16 +36,26 @@ export const getCurrencyDecimals = (code = 'LKR') =>
 export const MAX_EXCHANGE_RATE = 1_000_000;
 export const MIN_EXCHANGE_RATE = 0.000001;
 
-export const roundForCurrency = (amount, code = 'LKR') => {
-  const num = Number(amount);
+export const roundDecimal = (value, decimals = 2) => {
+  const num = Number(value);
   if (!Number.isFinite(num)) return 0;
-  const decimals = getCurrencyDecimals(code);
   const factor = Math.pow(10, decimals);
+  const abs = Math.abs(num);
+  const scaled = abs * factor;
+  // Scale epsilon proportionally so large numbers (e.g. 1e9 + 0.005) round half-up accurately
   const rounded =
     Math.sign(num) *
-    (Math.round((Math.abs(num) + Number.EPSILON) * factor) / factor);
+    (Math.round(scaled + Number.EPSILON * Math.max(1, scaled)) / factor);
   return Object.is(rounded, -0) ? 0 : rounded;
 };
+
+export const roundForCurrency = (amount, code = 'LKR') =>
+  roundDecimal(amount, getCurrencyDecimals(code));
+
+export const roundCurrency = (amount) => roundDecimal(amount, 2);
+
+export const roundPercentage = (value, decimals = 1) =>
+  roundDecimal(value, decimals);
 
 export const convertWithExplicitRate = (
   amount,

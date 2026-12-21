@@ -6,6 +6,7 @@ import {
   getColomboTodayKey,
   getOccurrenceDateKey,
 } from '../utils/recurringDateUtils.js';
+import { roundCurrency, roundDecimal } from '../utils/currencyUtils.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -16,7 +17,6 @@ import {
 } from '../utils/validation.js';
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
-const roundCurrency = (value) => Math.round(value * 100) / 100;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
 const DEBT_TYPES = Object.freeze([
@@ -147,16 +147,15 @@ const buildDebtSummary = (enrichedDebts) => {
   );
   const weightedApr =
     totalOutstanding > 0
-      ? Math.round(
-          (active.reduce(
+      ? roundDecimal(
+          active.reduce(
             (sum, d) =>
               sum +
               (Number(d.principalBalance) || 0) * (Number(d.interestRate) || 0),
             0
-          ) /
-            totalOutstanding) *
-            100
-        ) / 100
+          ) / totalOutstanding,
+          2
+        )
       : 0;
 
   const avalancheOrder = [...active]

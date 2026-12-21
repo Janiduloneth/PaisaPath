@@ -131,13 +131,27 @@
      - **Accounts & Portfolio (`client/src/AdvancedFinance.jsx`, `server/controllers/accountController.js`):** Added backend `409 Conflict` deletion safeguard protecting accounts with transfer history + `Transaction.account` unlinking on safe deletion; linked form `<label htmlFor>` attributes; fixed negative currency formatting and `JPY` transfer step.
      - **Zero Native Browser Dialogs:** Replaced all remaining `window.confirm` and `alert()` popups across `AdvancedFinance.jsx`, `FinancialIntelligence.jsx`, `Budgets.jsx`, `RecurringTransactions.jsx`, `BillsSubscriptions.jsx`, and `SavingsIntelligence.jsx` with accessible `ConfirmDialog` (`role="alertdialog"`) modals and inline `role="alert"` banners.
 
+8. **Master Development Mission — Step 1: Complete Project Inspection & Financial Reliability Audit:**
+   - **Scope:** Full codebase/schema/test inspection + 14-domain financial accuracy audit + low-risk financial bug fixes + regression tests (zero deployment, zero Atlas writes, zero database-wide schema migrations).
+   - **6 Verified Low-Risk Financial Bugs Fixed:**
+     1. **Large-Value Half-Up Rounding Drift:** Fixed `roundDecimal` (`server/utils/currencyUtils.js`) and `roundMoney` (`client/src/utils/formatUtils.js`) to scale IEEE-754 epsilon proportionally (`Number.EPSILON * Math.max(1, scaled)`), restoring exact half-up symmetry for both small decimals (`1.005`, `35.855`, `-1.015`, `-0.001 → 0`) and large values (`1_000_000_000.005 → 1_000_000_000.01`).
+     2. **Unified Canonical Monetary & Percentage Rounding (0 Naive Copies Remaining):** Replaced all 14 duplicate `Math.round(... * 100) / 100` / naive rounding helpers across `netWorthController.js`, `financialIntelligenceController.js`, `savingsIntelligenceController.js`, `budgetController.js`, `debtController.js`, `investmentController.js`, `billController.js`, `recurringTransactionController.js`, `savingsPlanController.js`, `budgetAlertService.js`, `goalMilestoneService.js`, `aiAssistantService.js`, `financialReminderService.js`, `recurringDateUtils.js`, and `validation.js` with canonical `roundCurrency` / `roundDecimal` / `roundPercentage` from `currencyUtils.js`.
+     3. **Net Worth `verifiedLiabilities` Accounting Gap (`netWorthController.js`):** Included `activeDebtsTotal` in `verifiedLiabilities` so `verifiedLiabilities + estimatedLiabilities === totalLiabilities` always holds while preserving separate `manualLiabilities` and `debtAccountsLiabilities` breakdowns.
+     4. **Case-Sensitive Category Splitting (`financialIntelligenceController.js`, `savingsIntelligenceController.js`):** Unified `"Food"` / `"food"` / `"FOOD"` case-insensitively in `categoryTrends` and `top-category-trim` savings recommendations so all analytics views reconcile with Overview, Budgets, Reports, and PaisaPath AI.
+     5. **Negative Currency Formatting (`savingsIntelligenceController.js`):** Fixed `formatRs(-500)` to render `-Rs. 500` instead of `Rs. -500`.
+     6. **Client Rounding Consistency (`client/src/App.jsx`, `client/src/Budgets.jsx`):** Unified `App.jsx` `round2` & `handleAddMoney` calculations and `Budgets.jsx` `periodExpenses` summation on `roundMoney`.
+   - **Technical Decision — IEEE-754 `Number` vs. MongoDB `Decimal128`:**
+     - Retained `Number` + unified scaled-epsilon `roundDecimal` across all 15 models for v1 launch (exact integer representation up to `2^53 - 1`, i.e., cent-exact to `±90 trillion`, well above PaisaPath's `1 trillion` validation cap).
+     - Deferred any database-wide `Decimal128` (or integer minor-unit) ledger migration to a dedicated explicitly approved v2 ledger phase with dual-read Mongoose getters/setters, `$toDecimal` Atlas migration script, staging backup/restore verification, and `toJSON` numeric compatibility serialization.
+   - **Regression Tests Added:** 3 new backend test cases in `server/tests/financialAccuracy.test.js` (`84 / 84` backend tests passing) + expanded large-number/negative-symmetry assertions in `client/tests/formatAndExport.test.js` (`4 / 4` client tests passing).
+
 ### Final Pre-Deployment Quality Gate Results (Offline Automated vs. Live)
 - **Offline Automated Checks (Executed & PASSED):**
-  - Backend automated tests (`npm --prefix server test`): **81 / 81 PASSED** (24 suites)
-  - Backend JS syntax checks (`node --check`): **PASSED**
-  - Frontend automated tests (`npm --prefix client test`): **4 / 4 PASSED** (2 suites)
-  - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
-  - Frontend production build (`npm --prefix client run build`): **PASSED** (10 lazy-split chunks, entry `289.42 kB` / `86.44 kB` gzip)
+   - **Backend Automated Tests (`npm --prefix server test`):** **84 / 84 PASSED** (24 suites)
+   - **Backend JS Syntax Checks (`node --check`):** **PASSED**
+   - **Frontend Automated Tests (`npm --prefix client test`):** **4 / 4 PASSED** (2 suites)
+   - **Frontend ESLint (`npm --prefix client run lint`):** **PASSED** (0 errors, 0 warnings)
+   - **Frontend Production Build (`npm --prefix client run build`):** **PASSED** (10 lazy-split chunks, entry `289.86 kB` / `86.55 kB` gzip)
   - Backend production dependency audit (`npm --prefix server audit --omit=dev`): **0 vulnerabilities**
   - Frontend dependency audit (`npm --prefix client audit`): **0 vulnerabilities**
 - **Isolated Local Live Integration & Browser Checks (Executed & PASSED — Zero Atlas Impact):**

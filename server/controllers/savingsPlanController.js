@@ -9,6 +9,7 @@ import {
   getColomboTodayKey,
   getNextOccurrenceAfter,
 } from '../utils/recurringDateUtils.js';
+import { roundCurrency } from '../utils/currencyUtils.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -20,7 +21,6 @@ import {
 } from '../utils/validation.js';
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
-const roundCurrency = (value) => Math.round(value * 100) / 100;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
 const enrichPlans = (plans, goalMap, todayKey) =>

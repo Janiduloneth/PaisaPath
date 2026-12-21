@@ -5,6 +5,7 @@ import {
   getWeekRange,
   isWithinDateRange,
 } from './utils/dateUtils'
+import { roundMoney } from './utils/formatUtils'
 import { ConfirmDialog } from './components/FinTechVisuals'
 
 const DEFAULT_CATEGORIES = [
@@ -124,7 +125,7 @@ function Budgets({
       weeklyCount,
       withinBudgetCount,
       overBudgetCount,
-      periodExpenses,
+      periodExpenses: roundMoney(periodExpenses, 2),
       periodExpensesLabel,
     }
   }, [budgets, filteredBudgets, periodFilter, transactions])

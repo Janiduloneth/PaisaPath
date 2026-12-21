@@ -6,15 +6,9 @@ import {
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import { computeFinancialIntelligence } from '../controllers/financialIntelligenceController.js';
 import { computeNetWorthSummary } from '../controllers/netWorthController.js';
+import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
 
-const roundCurrency = (value) => {
-  const num = Number(value) || 0;
-  return (
-    Math.sign(num) *
-    (Math.round((Math.abs(num) + Number.EPSILON) * 100) / 100)
-  );
-};
-const roundPercent = (value) => Math.round(value * 10) / 10;
+const roundPercent = roundPercentage;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
 const formatRs = (amount) => {

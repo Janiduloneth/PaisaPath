@@ -2,6 +2,7 @@ import NetWorthItem from '../models/NetWorthItem.js';
 import NetWorthSnapshot from '../models/NetWorthSnapshot.js';
 import DebtAccount from '../models/DebtAccount.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
+import { roundCurrency } from '../utils/currencyUtils.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -12,7 +13,6 @@ import {
 } from '../utils/validation.js';
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
-const roundCurrency = (value) => Math.round(value * 100) / 100;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
 const ITEM_TYPES = Object.freeze(['asset', 'liability']);
@@ -45,7 +45,13 @@ export const computeNetWorthSummary = (items = [], debts = []) => {
     .filter((d) => d.status === 'active')
     .reduce((sum, d) => sum + (Number(d.principalBalance) || 0), 0);
 
-  const totalLiabilities = roundCurrency(manualLiabilities + activeDebtsTotal);
+  const totalVerifiedLiabilities = roundCurrency(
+    verifiedLiabilities + activeDebtsTotal
+  );
+  const totalEstimatedLiabilities = roundCurrency(estimatedLiabilities);
+  const totalLiabilities = roundCurrency(
+    totalVerifiedLiabilities + totalEstimatedLiabilities
+  );
   totalAssets = roundCurrency(totalAssets);
   const netWorth = roundCurrency(totalAssets - totalLiabilities);
 
@@ -55,8 +61,8 @@ export const computeNetWorthSummary = (items = [], debts = []) => {
     estimatedAssets: roundCurrency(estimatedAssets),
     manualLiabilities: roundCurrency(manualLiabilities),
     debtAccountsLiabilities: roundCurrency(activeDebtsTotal),
-    verifiedLiabilities: roundCurrency(verifiedLiabilities),
-    estimatedLiabilities: roundCurrency(estimatedLiabilities),
+    verifiedLiabilities: totalVerifiedLiabilities,
+    estimatedLiabilities: totalEstimatedLiabilities,
     totalLiabilities,
     netWorth,
     hasEstimatedValues: estimatedAssets > 0 || estimatedLiabilities > 0,

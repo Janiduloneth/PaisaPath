@@ -1,6 +1,7 @@
 import InvestmentHolding from '../models/InvestmentHolding.js';
 import {
   parseCurrencyCode,
+  roundDecimal,
   roundForCurrency,
 } from '../utils/currencyUtils.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
@@ -50,7 +51,7 @@ export const enrichHolding = (rawDoc) => {
       : null;
   const returnPercent =
     unrealizedGainLoss !== null && costBasis > 0
-      ? Math.round((unrealizedGainLoss / costBasis) * 10000) / 100
+      ? roundDecimal((unrealizedGainLoss / costBasis) * 100, 2)
       : null;
 
   return {

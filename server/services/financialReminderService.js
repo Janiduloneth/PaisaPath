@@ -6,6 +6,7 @@ import UserPreference from '../models/UserPreference.js';
 import { getColomboDateKey } from '../utils/budgetDateUtils.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import { computeDaysBetweenKeys } from '../controllers/billController.js';
+import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
 
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
@@ -130,8 +131,8 @@ export const syncFinancialRemindersForUser = async (
     const daysUntil = computeDaysBetweenKeys(todayKey, targetKey);
     if (daysUntil < 0 || daysUntil > Math.max(7, defaultReminderDays)) continue;
 
-    const remaining = Math.max(0, Math.round((target - saved) * 100) / 100);
-    const pct = target > 0 ? Math.round((saved / target) * 1000) / 10 : 0;
+    const remaining = Math.max(0, roundCurrency(target - saved));
+    const pct = target > 0 ? roundPercentage((saved / target) * 100) : 0;
     const reminderKey = `goal_due:${String(goal._id)}:${targetKey}`;
     activeExpectedKeys.add(reminderKey);
 

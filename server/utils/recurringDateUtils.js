@@ -2,6 +2,7 @@ import {
   DEFAULT_TIME_ZONE,
   getColomboDateKey,
 } from './budgetDateUtils.js';
+import { roundCurrency } from './currencyUtils.js';
 
 const DATE_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MIN_YEAR = 1900;
@@ -176,13 +177,13 @@ export const estimateMonthlyAmount = (amount, frequency) => {
 
   switch (frequency) {
     case 'daily':
-      return Math.round(value * 30 * 100) / 100;
+      return roundCurrency(value * 30);
     case 'weekly':
-      return Math.round(value * (52 / 12) * 100) / 100;
+      return roundCurrency(value * (52 / 12));
     case 'monthly':
-      return Math.round(value * 100) / 100;
+      return roundCurrency(value);
     case 'yearly':
-      return Math.round((value / 12) * 100) / 100;
+      return roundCurrency(value / 12);
     default:
       return 0;
   }

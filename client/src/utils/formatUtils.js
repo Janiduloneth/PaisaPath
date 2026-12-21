@@ -13,9 +13,11 @@ export const roundMoney = (value, decimals = 2) => {
   const num = Number(value);
   if (!Number.isFinite(num)) return 0;
   const factor = Math.pow(10, decimals);
+  const abs = Math.abs(num);
+  const scaled = abs * factor;
   const rounded =
     Math.sign(num) *
-    (Math.round((Math.abs(num) + Number.EPSILON) * factor) / factor);
+    (Math.round(scaled + Number.EPSILON * Math.max(1, scaled)) / factor);
   return Object.is(rounded, -0) ? 0 : rounded;
 };
 

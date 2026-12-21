@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { roundCurrency } from './currencyUtils.js';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -131,7 +132,7 @@ export const parsePassword = (value, { isRegistration = false } = {}) => {
 };
 
 const normalizeCurrencyPrecision = (num) => {
-  const rounded = Math.round(num * 100) / 100;
+  const rounded = roundCurrency(num);
   return Math.abs(num - rounded) < 1e-9 ? rounded : num;
 };
 

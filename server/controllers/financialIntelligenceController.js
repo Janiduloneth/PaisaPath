@@ -14,9 +14,9 @@ import {
   parseDateKey,
 } from '../utils/recurringDateUtils.js';
 import { estimateMonthlyBillingCost } from './billController.js';
+import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
 
-const roundCurrency = (value) => Math.round(value * 100) / 100;
-const roundPercent = (value) => Math.round(value * 10) / 10;
+const roundPercent = roundPercentage;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
 const getRecentMonthsOrdered = (todayKey, count = 6) => {
@@ -70,6 +70,8 @@ export const computeFinancialIntelligence = ({
   let weekdaySpend = 0;
   let expenseCountRecent = 0;
 
+  const categoryDisplayNames = new Map();
+
   for (const tx of plainTx) {
     const amount = Number(tx.amount) || 0;
     if (amount <= 0) continue;
@@ -87,8 +89,15 @@ export const computeFinancialIntelligence = ({
       bucket.income = roundCurrency(bucket.income + amount);
     } else if (tx.type === 'expense') {
       bucket.expenses = roundCurrency(bucket.expenses + amount);
-      const cat = (tx.category || 'Other').trim() || 'Other';
-      bucket.categories[cat] = roundCurrency((bucket.categories[cat] || 0) + amount);
+      const rawCat = (tx.category || 'Other').trim() || 'Other';
+      const catKey = rawCat.toLowerCase();
+      if (!categoryDisplayNames.has(catKey)) {
+        categoryDisplayNames.set(catKey, rawCat);
+      }
+      const canonicalCat = categoryDisplayNames.get(catKey);
+      bucket.categories[canonicalCat] = roundCurrency(
+        (bucket.categories[canonicalCat] || 0) + amount
+      );
       expenseCountRecent += 1;
 
       const parsed = parseDateKey(dateKey);

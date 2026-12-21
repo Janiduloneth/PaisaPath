@@ -4,7 +4,10 @@ import mongoose from 'mongoose';
 
 import {
   convertWithExplicitRate,
+  roundCurrency,
+  roundDecimal,
   roundForCurrency,
+  roundPercentage,
   SUPPORTED_CURRENCY_CODES,
 } from '../utils/currencyUtils.js';
 import {
@@ -12,10 +15,13 @@ import {
   getColomboDateKey,
 } from '../utils/budgetDateUtils.js';
 import {
+  estimateMonthlyAmount,
   getOccurrenceDateKey,
   getNextOccurrenceAfter,
 } from '../utils/recurringDateUtils.js';
 import { computeFinancialIntelligence } from '../controllers/financialIntelligenceController.js';
+import { computeNetWorthSummary } from '../controllers/netWorthController.js';
+import { computeSavingsIntelligence } from '../controllers/savingsIntelligenceController.js';
 import { calculateDebtPayoffProjection } from '../controllers/debtController.js';
 import {
   analyzeSpendingPatterns,
@@ -254,5 +260,119 @@ describe('Financial Accuracy & Edge-Case Verification (Stage 5 & Stage 6)', () =
     assert.match(summary.answer, /-Rs\. 600/);
     assert.match(summary.answer, /-Rs\. 500 from prior periods/);
     assert.doesNotMatch(summary.answer, /Rs\. -/);
+  });
+
+  it('maintains scaled-epsilon half-up rounding symmetry for small, negative, and large monetary values', () => {
+    assert.equal(roundCurrency(1.005), 1.01);
+    assert.equal(roundCurrency(-1.005), -1.01);
+    assert.equal(roundCurrency(35.855), 35.86);
+    assert.equal(roundCurrency(-35.855), -35.86);
+    assert.equal(roundCurrency(-1.015), -1.02);
+    assert.equal(Object.is(roundCurrency(-0.001), 0), true);
+
+    // Large values where unscaled Number.EPSILON was previously absorbed by IEEE-754 mantissa
+    assert.equal(roundCurrency(10_000_000.005), 10_000_000.01);
+    assert.equal(roundCurrency(1_000_000_000.005), 1_000_000_000.01);
+    assert.equal(roundCurrency(-1_000_000_000.005), -1_000_000_000.01);
+    assert.equal(roundDecimal(12345.6785, 3), 12345.679);
+    assert.equal(roundForCurrency(1549.5, 'JPY'), 1550);
+
+    // Symmetric percentage rounding and no -0
+    assert.equal(roundPercentage(33.35, 1), 33.4);
+    assert.equal(roundPercentage(-33.35, 1), -33.4);
+    assert.equal(Object.is(roundPercentage(-0.01, 1), 0), true);
+
+    // Recurring monthly estimates use canonical rounding
+    assert.equal(estimateMonthlyAmount(1200, 'yearly'), 100);
+    assert.equal(estimateMonthlyAmount(1000, 'monthly'), 1000);
+    assert.equal(estimateMonthlyAmount(0.01, 'weekly'), 0.04);
+  });
+
+  it('keeps Net Worth verifiedLiabilities + estimatedLiabilities equal to totalLiabilities when active debts exist', () => {
+    const summary = computeNetWorthSummary(
+      [
+        { itemType: 'asset', valuationType: 'verified', value: 500000.1 },
+        { itemType: 'asset', valuationType: 'estimate', value: 250000.2 },
+        { itemType: 'liability', valuationType: 'verified', value: 25000.05 },
+        { itemType: 'liability', valuationType: 'estimate', value: 15000.15 },
+      ],
+      [
+        { status: 'active', principalBalance: 110000.3 },
+        { status: 'paid_off', principalBalance: 99999 },
+      ]
+    );
+
+    assert.equal(summary.totalAssets, 750000.3);
+    assert.equal(summary.manualLiabilities, 40000.2);
+    assert.equal(summary.debtAccountsLiabilities, 110000.3);
+    assert.equal(summary.verifiedLiabilities, 135000.35);
+    assert.equal(summary.estimatedLiabilities, 15000.15);
+    assert.equal(
+      roundCurrency(summary.verifiedLiabilities + summary.estimatedLiabilities),
+      summary.totalLiabilities
+    );
+    assert.equal(summary.totalLiabilities, 150000.5);
+    assert.equal(summary.netWorth, 599999.8);
+  });
+
+  it('aggregates categories case-insensitively across Financial Intelligence and Savings Intelligence', () => {
+    const transactions = [
+      {
+        _id: new mongoose.Types.ObjectId(),
+        name: 'Groceries',
+        amount: 4000,
+        category: 'Food',
+        type: 'expense',
+        date: new Date('2026-06-05T06:00:00.000Z'),
+      },
+      {
+        _id: new mongoose.Types.ObjectId(),
+        name: 'Dinner',
+        amount: 3500,
+        category: 'food',
+        type: 'expense',
+        date: new Date('2026-06-10T06:00:00.000Z'),
+      },
+      {
+        _id: new mongoose.Types.ObjectId(),
+        name: 'Rent',
+        amount: 6000,
+        category: 'Rent',
+        type: 'expense',
+        date: new Date('2026-06-02T06:00:00.000Z'),
+      },
+      {
+        _id: new mongoose.Types.ObjectId(),
+        name: 'Salary',
+        amount: 25000,
+        category: 'Salary',
+        type: 'income',
+        date: new Date('2026-06-01T06:00:00.000Z'),
+      },
+    ];
+
+    const fi = computeFinancialIntelligence({
+      transactions,
+      todayKey: '2026-06-15',
+    });
+
+    const foodTrends = fi.categoryTrends.filter(
+      (c) => c.category.toLowerCase() === 'food'
+    );
+    assert.equal(foodTrends.length, 1);
+    assert.equal(foodTrends[0].currentAmount, 7500);
+
+    const savings = computeSavingsIntelligence({
+      transactions,
+      goals: [],
+      plans: [],
+      bills: [],
+      todayKey: '2026-06-15',
+    });
+
+    const trimRec = savings.recommendations.find((r) => r.id === 'top-category-trim');
+    assert.ok(trimRec);
+    assert.equal(trimRec.category.toLowerCase(), 'food');
+    assert.equal(trimRec.suggestedMonthlyAmount, 750);
   });
 });

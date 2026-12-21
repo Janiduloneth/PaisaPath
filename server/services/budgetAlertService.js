@@ -6,9 +6,7 @@ import {
   getBudgetPeriodRange,
   isDateInBudgetRange,
 } from '../utils/budgetDateUtils.js';
-
-const roundCurrency = (value) => Math.round(value * 100) / 100;
-const roundPercentage = (value) => Math.round(value * 10) / 10;
+import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
 
 const normalizeCategoryValue = (value) =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';

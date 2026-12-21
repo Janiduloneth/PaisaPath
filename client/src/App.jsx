@@ -62,6 +62,7 @@ import {
   formatMonthLabel,
   compareDatesDesc,
 } from './utils/dateUtils'
+import { roundMoney } from './utils/formatUtils'
 import './App.css'
 import './styles/fintechTheme.css'
 
@@ -315,10 +316,7 @@ function App() {
   )
 
   // Cent-safe memoized totals & monthly aggregations
-  const round2 = (value) => {
-    const num = Number(value) || 0
-    return Math.sign(num) * (Math.round((Math.abs(num) + Number.EPSILON) * 100) / 100)
-  }
+  const round2 = (value) => roundMoney(value, 2)
 
   const currentMonthKey = getMonthKey(new Date())
 
@@ -1283,7 +1281,7 @@ useEffect(() => {
     const targetAmount = Number(goal.targetAmount)
     const remainingAmount = Math.max(
       0,
-      Math.round((targetAmount - currentSaved) * 100) / 100
+      round2(targetAmount - currentSaved)
     )
 
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -1301,8 +1299,7 @@ useEffect(() => {
     try {
       setAddingMoney(true)
 
-      const newSavedAmount =
-        Math.round((currentSaved + amount) * 100) / 100
+      const newSavedAmount = round2(currentSaved + amount)
 
       const oldProgress =
         (currentSaved / targetAmount) * 100
