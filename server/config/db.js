@@ -24,6 +24,77 @@ const registerConnectionListeners = () => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const parseBoundedInt = (raw, { defaultValue, min, max }) => {
+  if (raw === undefined || raw === null) return defaultValue;
+  const trimmed = String(raw).trim();
+  if (!/^\d+$/.test(trimmed)) return defaultValue;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < min) return defaultValue;
+  return Math.min(max, parsed);
+};
+
+/**
+ * Builds hardened MongoDB/Mongoose connection options from environment variables
+ * with strict safe bounds. Never logs or returns raw credentials/env values.
+ */
+export const buildMongoConnectionOptions = (env = process.env) => {
+  const isProduction = env?.NODE_ENV === 'production';
+
+  const maxPoolSize = parseBoundedInt(env?.MONGO_MAX_POOL_SIZE, {
+    defaultValue: 25,
+    min: 5,
+    max: 100,
+  });
+
+  const requestedMinPool = parseBoundedInt(env?.MONGO_MIN_POOL_SIZE, {
+    defaultValue: isProduction ? 2 : 0,
+    min: 0,
+    max: maxPoolSize,
+  });
+  const minPoolSize = Math.min(requestedMinPool, maxPoolSize);
+
+  const maxIdleTimeMS = parseBoundedInt(env?.MONGO_MAX_IDLE_TIME_MS, {
+    defaultValue: 60_000,
+    min: 10_000,
+    max: 300_000,
+  });
+
+  const connectTimeoutMS = parseBoundedInt(env?.MONGO_CONNECT_TIMEOUT_MS, {
+    defaultValue: 10_000,
+    min: 2_000,
+    max: 60_000,
+  });
+
+  const serverSelectionTimeoutMS = parseBoundedInt(
+    env?.MONGO_SERVER_SELECTION_TIMEOUT_MS,
+    {
+      defaultValue: 10_000,
+      min: 2_000,
+      max: 60_000,
+    }
+  );
+
+  const socketTimeoutMS = parseBoundedInt(env?.MONGO_SOCKET_TIMEOUT_MS, {
+    defaultValue: 45_000,
+    min: 5_000,
+    max: 120_000,
+  });
+
+  return {
+    maxPoolSize,
+    minPoolSize,
+    maxIdleTimeMS,
+    connectTimeoutMS,
+    serverSelectionTimeoutMS,
+    socketTimeoutMS,
+    heartbeatFrequencyMS: 10_000,
+    retryWrites: true,
+    retryReads: true,
+    // Disable automatic index builds at production boot to avoid startup locks on Atlas
+    autoIndex: !isProduction,
+  };
+};
+
 const connectDB = async () => {
   if (!process.env.MONGO_URI) {
     console.error('MongoDB Connection Failed: MONGO_URI is not configured.');
@@ -32,18 +103,16 @@ const connectDB = async () => {
 
   registerConnectionListeners();
 
-  const maxAttempts = Math.min(
-    5,
-    Math.max(1, Number.parseInt(process.env.MONGO_CONNECT_RETRIES || '3', 10) || 3)
-  );
+  const maxAttempts = parseBoundedInt(process.env.MONGO_CONNECT_RETRIES, {
+    defaultValue: 3,
+    min: 1,
+    max: 5,
+  });
+  const connectionOptions = buildMongoConnectionOptions(process.env);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      await mongoose.connect(process.env.MONGO_URI, {
-        serverSelectionTimeoutMS: 10_000,
-        socketTimeoutMS: 45_000,
-        maxPoolSize: 10,
-      });
+      await mongoose.connect(process.env.MONGO_URI, connectionOptions);
       console.log('MongoDB Connected Successfully');
       return;
     } catch (error) {

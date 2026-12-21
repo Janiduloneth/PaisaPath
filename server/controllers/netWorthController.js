@@ -4,6 +4,7 @@ import DebtAccount from '../models/DebtAccount.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { createPerUserSyncCoordinator } from '../utils/syncCoordinator.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -12,6 +13,8 @@ import {
   parseOptionalString,
   parseRequiredString,
 } from '../utils/validation.js';
+
+const netWorthSnapshotCoordinator = createPerUserSyncCoordinator();
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
@@ -70,36 +73,53 @@ export const computeNetWorthSummary = (items = [], debts = []) => {
   };
 };
 
-const upsertTodaySnapshot = async (userId) => {
-  const [items, debts] = await Promise.all([
-    NetWorthItem.find({ user: userId }),
-    DebtAccount.find({ user: userId }),
-  ]);
+const SNAPSHOT_UPSERT_MAX_ATTEMPTS = 3;
 
-  const summary = computeNetWorthSummary(
-    Array.isArray(items) ? items : [],
-    Array.isArray(debts) ? debts : []
-  );
-  const todayKey = getColomboTodayKey();
+const runUpsertTodaySnapshot = async (userId) => {
+  for (let attempt = 1; attempt <= SNAPSHOT_UPSERT_MAX_ATTEMPTS; attempt += 1) {
+    const [items, debts] = await Promise.all([
+      NetWorthItem.find({ user: userId }),
+      DebtAccount.find({ user: userId }),
+    ]);
 
-  await NetWorthSnapshot.findOneAndUpdate(
-    { user: userId, snapshotDate: todayKey },
-    {
-      $set: {
-        user: userId,
-        snapshotDate: todayKey,
-        totalAssets: summary.totalAssets,
-        totalLiabilities: summary.totalLiabilities,
-        netWorth: summary.netWorth,
-        verifiedAssets: summary.verifiedAssets,
-        estimatedAssets: summary.estimatedAssets,
-      },
-    },
-    { upsert: true, new: true }
-  );
+    const summary = computeNetWorthSummary(
+      Array.isArray(items) ? items : [],
+      Array.isArray(debts) ? debts : []
+    );
+    const todayKey = getColomboTodayKey();
 
-  return summary;
+    try {
+      await NetWorthSnapshot.findOneAndUpdate(
+        { user: userId, snapshotDate: todayKey },
+        {
+          $set: {
+            user: userId,
+            snapshotDate: todayKey,
+            totalAssets: summary.totalAssets,
+            totalLiabilities: summary.totalLiabilities,
+            netWorth: summary.netWorth,
+            verifiedAssets: summary.verifiedAssets,
+            estimatedAssets: summary.estimatedAssets,
+          },
+        },
+        { upsert: true, new: true }
+      );
+
+      return summary;
+    } catch (error) {
+      // MongoDB findOneAndUpdate({ upsert: true }) can raise E11000 when two concurrent
+      // mutations race to insert the first snapshot for a new Asia/Colombo calendar day.
+      // Re-read the latest NetWorthItem + DebtAccount totals and retry cleanly.
+      if (error?.code === 11000 && attempt < SNAPSHOT_UPSERT_MAX_ATTEMPTS) {
+        continue;
+      }
+      throw error;
+    }
+  }
 };
+
+export const upsertTodaySnapshot = (userId) =>
+  netWorthSnapshotCoordinator.run(userId, [userId], runUpsertTodaySnapshot);
 
 // GET /api/net-worth
 export const getNetWorthOverview = async (req, res) => {

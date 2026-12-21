@@ -954,6 +954,106 @@ describe('Phase 2A/2C/2D Real MongoDB Replica-Set ACID Transactions & Financial 
     assert.equal(okDelete.status, 200);
     assert.equal(await Account.findById(accDisposable._id), null);
     assert.equal((await Transaction.findById(linkedTx._id)).account, null);
+
+    // 5. Stage 3B-1: 6-way concurrent NetWorthItem creation on a fresh day -> 0 E11000 500s,
+    // exactly 1 NetWorthSnapshot for today, and accurate combined asset totals
+    const nwUser = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/auth/register',
+        body: { name: 'NW Race', email: 'nw.race@example.com', password: 'Password123' },
+      })
+    ).body;
+    const nwToken = nwUser.token;
+    const nwUserId = nwUser.user.id;
+
+    const nwResults = await Promise.all(
+      [10000, 20000, 30000, 40000, 50000, 60000].map((val, idx) =>
+        invokeApp(app, {
+          method: 'POST',
+          url: '/api/net-worth/items',
+          headers: { Authorization: `Bearer ${nwToken}` },
+          body: {
+            name: `Asset ${idx + 1}`,
+            itemType: 'asset',
+            category: 'Cash & Bank',
+            value: val,
+            valuationType: 'verified',
+          },
+        })
+      )
+    );
+    for (const r of nwResults) {
+      assert.equal(r.status, 201);
+    }
+
+    const snapshots = await NetWorthSnapshot.find({
+      user: nwUserId,
+      snapshotDate: todayKey,
+    });
+    assert.equal(snapshots.length, 1);
+    assert.equal(snapshots[0].totalAssets, 210000);
+    assert.equal(snapshots[0].netWorth, 210000);
+
+    // 6. Stage 3B-1: Concurrent notification dismissal + refresh preserves dismissed state
+    const notifBudget = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/budgets',
+        headers: { Authorization: `Bearer ${nwToken}` },
+        body: { period: 'monthly', scope: 'overall', amount: 10000 },
+      })
+    ).body.data;
+    assert.ok(notifBudget._id);
+
+    await invokeApp(app, {
+      method: 'POST',
+      url: '/api/transactions',
+      headers: { Authorization: `Bearer ${nwToken}` },
+      body: {
+        name: 'Large Expense',
+        amount: 6000,
+        category: 'Food',
+        type: 'expense',
+        date: todayKey,
+      },
+    });
+    const activeNotifs = (
+      await invokeApp(app, {
+        url: '/api/notifications',
+        headers: { Authorization: `Bearer ${nwToken}` },
+      })
+    ).body.data;
+    assert.equal(activeNotifs.length, 1);
+    const alertId = activeNotifs[0]._id;
+
+    // Race dismiss with concurrent refresh calls
+    await Promise.all([
+      invokeApp(app, {
+        method: 'PATCH',
+        url: `/api/notifications/${alertId}/dismiss`,
+        headers: { Authorization: `Bearer ${nwToken}` },
+      }),
+      invokeApp(app, {
+        method: 'POST',
+        url: '/api/notifications/refresh',
+        headers: { Authorization: `Bearer ${nwToken}` },
+      }),
+      invokeApp(app, {
+        method: 'POST',
+        url: '/api/notifications/refresh',
+        headers: { Authorization: `Bearer ${nwToken}` },
+      }),
+    ]);
+
+    const afterDismiss = await invokeApp(app, {
+      url: '/api/notifications',
+      headers: { Authorization: `Bearer ${nwToken}` },
+    });
+    assert.equal(afterDismiss.status, 200);
+    assert.equal(afterDismiss.body.count, 0);
+    const storedAlert = await Notification.findById(alertId);
+    assert.equal(storedAlert.isDismissed, true);
   });
 });
 

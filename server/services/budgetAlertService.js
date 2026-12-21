@@ -7,6 +7,9 @@ import {
   isDateInBudgetRange,
 } from '../utils/budgetDateUtils.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
+import { createPerUserSyncCoordinator } from '../utils/syncCoordinator.js';
+
+const budgetAlertCoordinator = createPerUserSyncCoordinator();
 
 const normalizeCategoryValue = (value) =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -150,8 +153,8 @@ const areModelsReadyForSync = () => {
 // Synchronize persisted budget alerts with current actual transaction spending.
 // - Creates alerts when spending reaches 50%, 75%, 90%, 100%, or exceeds 100%.
 // - Avoids duplicate notifications for the same budget, period, and threshold (including dismissed alerts).
-// - Removes stale alerts when transaction edits/deletions or budget edits reduce usage below a threshold.
-export const syncBudgetAlertsForUser = async (
+// - Removes stale alerts safely without overwriting concurrent dismissals or newer alert snapshots.
+const runSyncBudgetAlertsForUser = async (
   userId,
   referenceDate = new Date()
 ) => {
@@ -221,7 +224,8 @@ export const syncBudgetAlertsForUser = async (
     : [];
 
   const budgetById = new Map(budgets.map((budget) => [String(budget._id), budget]));
-  const staleNotificationIds = [];
+  const orphanedNotificationIds = [];
+  const staleThresholdNotifications = [];
 
   // Map active period keys & metrics per budget
   const budgetStateMap = new Map();
@@ -269,11 +273,18 @@ export const syncBudgetAlertsForUser = async (
     const state = budgetStateMap.get(budgetId);
 
     if (!state || !budgetById.has(budgetId)) {
-      staleNotificationIds.push(notif._id);
+      orphanedNotificationIds.push(notif._id);
       continue;
     }
 
-    // If this notification belongs to the current active period, verify the threshold is still met
+    // If the budget's period type changed (e.g. monthly -> weekly), clean up mismatched period alerts
+    if (notif.budgetPeriod !== state.budget.period) {
+      orphanedNotificationIds.push(notif._id);
+      continue;
+    }
+
+    // If this notification belongs to the current active period, verify the threshold is still met.
+    // Preserve dismissed alerts so a stale or fluctuating sync can never recreate a dismissed alert.
     if (
       notif.periodKey === state.periodKey &&
       !isBudgetThresholdStillMet(
@@ -282,25 +293,37 @@ export const syncBudgetAlertsForUser = async (
         state.spentAmount
       )
     ) {
-      staleNotificationIds.push(notif._id);
-      continue;
-    }
-
-    // If the budget's period type changed (e.g. monthly -> weekly), clean up mismatched period alerts
-    if (notif.budgetPeriod !== state.budget.period) {
-      staleNotificationIds.push(notif._id);
-      continue;
+      if (!notif.isDismissed) {
+        staleThresholdNotifications.push(notif);
+        continue;
+      }
     }
 
     const dedupeKey = `${budgetId}|${notif.periodKey}|${notif.thresholdKey}`;
     existingByKey.set(dedupeKey, notif);
   }
 
-  if (staleNotificationIds.length > 0) {
-    await Notification.deleteMany({
+  let removedCount = 0;
+
+  if (orphanedNotificationIds.length > 0) {
+    const res = await Notification.deleteMany({
       user: userId,
-      _id: { $in: staleNotificationIds },
+      _id: { $in: orphanedNotificationIds },
     });
+    removedCount += Number(res?.deletedCount ?? orphanedNotificationIds.length);
+  }
+
+  // Guard threshold-drop deletes with isDismissed:false and optimistic snapshot fields
+  // so a concurrent dismissal or newer alert update is never deleted by a stale sync.
+  for (const staleNotif of staleThresholdNotifications) {
+    const res = await Notification.deleteMany({
+      user: userId,
+      _id: staleNotif._id,
+      isDismissed: false,
+      spentAmount: staleNotif.spentAmount,
+      budgetAmount: staleNotif.budgetAmount,
+    });
+    removedCount += Number(res?.deletedCount ?? 0);
   }
 
   let createdCount = 0;
@@ -381,8 +404,9 @@ export const syncBudgetAlertsForUser = async (
           (budget.scope === 'overall' ? '' : budget.category);
 
       if (hasSnapshotChanged) {
-        await Notification.findOneAndUpdate(
-          { _id: existing._id, user: userId },
+        // Guard with isDismissed:false so a concurrent dismissal is never overwritten by a refresh
+        const updatedNotif = await Notification.findOneAndUpdate(
+          { _id: existing._id, user: userId, isDismissed: false },
           {
             $set: {
               budgetPeriod: budget.period,
@@ -401,7 +425,9 @@ export const syncBudgetAlertsForUser = async (
           },
           { new: true }
         );
-        updatedCount += 1;
+        if (updatedNotif) {
+          updatedCount += 1;
+        }
       }
     }
   }
@@ -409,6 +435,17 @@ export const syncBudgetAlertsForUser = async (
   return {
     createdCount,
     updatedCount,
-    removedCount: staleNotificationIds.length,
+    removedCount,
   };
+};
+
+export const syncBudgetAlertsForUser = (userId, referenceDate = new Date()) => {
+  if (!userId || !areModelsReadyForSync()) {
+    return Promise.resolve({ createdCount: 0, updatedCount: 0, removedCount: 0 });
+  }
+  return budgetAlertCoordinator.run(
+    userId,
+    [userId, referenceDate],
+    runSyncBudgetAlertsForUser
+  );
 };

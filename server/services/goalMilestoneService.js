@@ -2,6 +2,9 @@ import mongoose from 'mongoose';
 import SavingsGoal from '../models/SavingsGoal.js';
 import Notification from '../models/Notification.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
+import { createPerUserSyncCoordinator } from '../utils/syncCoordinator.js';
+
+const goalMilestoneCoordinator = createPerUserSyncCoordinator();
 
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
@@ -89,7 +92,7 @@ const areModelsReadyForMilestoneSync = () => {
 };
 
 // Synchronize positive goal milestone notifications for a user without duplicates
-export const syncGoalMilestonesForUser = async (userId) => {
+const runSyncGoalMilestonesForUser = async (userId) => {
   if (!userId || !areModelsReadyForMilestoneSync()) {
     return { createdCount: 0, removedCount: 0 };
   }
@@ -112,32 +115,55 @@ export const syncGoalMilestonesForUser = async (userId) => {
   }
 
   const goalMap = new Map(goals.map((g) => [String(g._id), g]));
-  const staleIds = [];
+  const orphanedIds = [];
+  const staleThresholdNotifs = [];
   const existingByKey = new Map();
 
   for (const notif of existing) {
     const goalId = String(notif.goal);
     const goal = goalMap.get(goalId);
+    if (!goal) {
+      orphanedIds.push(notif._id);
+      continue;
+    }
+
     if (
-      !goal ||
       !isGoalMilestoneStillMet(
         notif.thresholdKey,
         Number(goal.targetAmount),
         Number(goal.savedAmount)
       )
     ) {
-      staleIds.push(notif._id);
-      continue;
+      // Preserve dismissed milestones so a stale or fluctuating sync never re-creates them
+      if (!notif.isDismissed) {
+        staleThresholdNotifs.push(notif);
+        continue;
+      }
     }
 
     existingByKey.set(`${goalId}|${notif.thresholdKey}`, notif);
   }
 
-  if (staleIds.length > 0) {
-    await Notification.deleteMany({
+  let removedCount = 0;
+
+  if (orphanedIds.length > 0) {
+    const res = await Notification.deleteMany({
       user: userId,
-      _id: { $in: staleIds },
+      _id: { $in: orphanedIds },
     });
+    removedCount += Number(res?.deletedCount ?? orphanedIds.length);
+  }
+
+  // Guard threshold-drop deletes with isDismissed:false and optimistic snapshot fields
+  for (const staleNotif of staleThresholdNotifs) {
+    const res = await Notification.deleteMany({
+      user: userId,
+      _id: staleNotif._id,
+      isDismissed: false,
+      spentAmount: staleNotif.spentAmount,
+      budgetAmount: staleNotif.budgetAmount,
+    });
+    removedCount += Number(res?.deletedCount ?? 0);
   }
 
   let createdCount = 0;
@@ -199,5 +225,16 @@ export const syncGoalMilestonesForUser = async (userId) => {
     }
   }
 
-  return { createdCount, removedCount: staleIds.length };
+  return { createdCount, removedCount };
+};
+
+export const syncGoalMilestonesForUser = (userId) => {
+  if (!userId || !areModelsReadyForMilestoneSync()) {
+    return Promise.resolve({ createdCount: 0, removedCount: 0 });
+  }
+  return goalMilestoneCoordinator.run(
+    userId,
+    [userId],
+    runSyncGoalMilestonesForUser
+  );
 };

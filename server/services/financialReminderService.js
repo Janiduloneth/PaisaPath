@@ -7,6 +7,9 @@ import { getColomboDateKey } from '../utils/budgetDateUtils.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import { computeDaysBetweenKeys } from '../controllers/billController.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
+import { createPerUserSyncCoordinator } from '../utils/syncCoordinator.js';
+
+const reminderCoordinator = createPerUserSyncCoordinator();
 
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
@@ -24,7 +27,7 @@ const areModelsReadyForReminderSync = () => {
 };
 
 // Synchronize deduplicated financial reminders for upcoming/overdue bills, subscriptions, and goal target dates
-export const syncFinancialRemindersForUser = async (
+const runSyncFinancialRemindersForUser = async (
   userId,
   referenceDate = new Date()
 ) => {
@@ -168,16 +171,50 @@ export const syncFinancialRemindersForUser = async (
     });
   }
 
-  // Clean up reminders whose bill was paid/deleted or goal completed
-  const staleIds = existingReminders
-    .filter((n) => !activeExpectedKeys.has(n.reminderKey))
-    .map((n) => n._id);
+  // Clean up reminders whose parent bill/goal was deleted, or active (non-dismissed)
+  // reminders that are no longer due/overdue. Dismissed reminders for existing bills/goals
+  // are preserved so reverting/re-syncing never recreates a notification the user dismissed.
+  const billIds = new Set(bills.map((b) => String(b._id)));
+  const goalIds = new Set(goals.map((g) => String(g._id)));
+  const orphanedIds = [];
+  const staleActiveIds = [];
 
-  if (staleIds.length > 0) {
-    await Notification.deleteMany({
+  for (const notif of existingReminders) {
+    if (activeExpectedKeys.has(notif.reminderKey)) continue;
+
+    // Never treat an unavailable SavingsGoal query as an empty collection
+    if (notif.type === 'goal_reminder' && !goalsAvailable) {
+      continue;
+    }
+
+    const parentMissing =
+      (notif.type === 'bill_reminder' && (!notif.bill || !billIds.has(String(notif.bill)))) ||
+      (notif.type === 'goal_reminder' && (!notif.goal || !goalIds.has(String(notif.goal))));
+
+    if (parentMissing) {
+      orphanedIds.push(notif._id);
+    } else if (!notif.isDismissed) {
+      staleActiveIds.push(notif._id);
+    }
+  }
+
+  let removedCount = 0;
+
+  if (orphanedIds.length > 0) {
+    const res = await Notification.deleteMany({
       user: userId,
-      _id: { $in: staleIds },
+      _id: { $in: orphanedIds },
     });
+    removedCount += Number(res?.deletedCount ?? orphanedIds.length);
+  }
+
+  if (staleActiveIds.length > 0) {
+    const res = await Notification.deleteMany({
+      user: userId,
+      _id: { $in: staleActiveIds },
+      isDismissed: false,
+    });
+    removedCount += Number(res?.deletedCount ?? 0);
   }
 
   const existingKeys = new Set(existingReminders.map((n) => n.reminderKey));
@@ -196,5 +233,19 @@ export const syncFinancialRemindersForUser = async (
     }
   }
 
-  return { createdCount, removedCount: staleIds.length };
+  return { createdCount, removedCount };
+};
+
+export const syncFinancialRemindersForUser = (
+  userId,
+  referenceDate = new Date()
+) => {
+  if (!userId || !areModelsReadyForReminderSync()) {
+    return Promise.resolve({ createdCount: 0, removedCount: 0 });
+  }
+  return reminderCoordinator.run(
+    userId,
+    [userId, referenceDate],
+    runSyncFinancialRemindersForUser
+  );
 };
