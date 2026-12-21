@@ -218,4 +218,41 @@ describe('Financial Accuracy & Edge-Case Verification (Stage 5 & Stage 6)', () =
     assert.equal(underpaid.isPayable, false);
     assert.match(underpaid.warning, /interest/i);
   });
+
+  it('reconciles period net balance vs all-time available balance and formats negative Rs. cleanly in AI summaries', () => {
+    const txs = [
+      {
+        _id: new mongoose.Types.ObjectId(),
+        name: 'Prior Month Expense',
+        amount: 500,
+        category: 'Food',
+        type: 'expense',
+        date: new Date('2026-11-15T06:00:00.000Z'),
+      },
+      {
+        _id: new mongoose.Types.ObjectId(),
+        name: 'Current Month Expense',
+        amount: 100,
+        category: 'Utilities',
+        type: 'expense',
+        date: new Date('2026-12-10T06:00:00.000Z'),
+      },
+    ];
+
+    const summary = answerFinancialQuery({
+      question: 'What is my monthly spending summary?',
+      transactions: txs,
+      todayKey: '2026-12-20',
+    });
+
+    assert.equal(summary.intent, 'spending_and_balance_summary');
+    assert.equal(summary.supportingMetrics.periodExpenses, 100);
+    assert.equal(summary.supportingMetrics.periodNetBalance, -100);
+    assert.equal(summary.supportingMetrics.availableBalance, -600);
+    assert.equal(summary.supportingMetrics.priorPeriodsNet, -500);
+    assert.match(summary.answer, /-Rs\. 100/);
+    assert.match(summary.answer, /-Rs\. 600/);
+    assert.match(summary.answer, /-Rs\. 500 from prior periods/);
+    assert.doesNotMatch(summary.answer, /Rs\. -/);
+  });
 });

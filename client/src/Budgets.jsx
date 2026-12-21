@@ -5,6 +5,7 @@ import {
   getWeekRange,
   isWithinDateRange,
 } from './utils/dateUtils'
+import { ConfirmDialog } from './components/FinTechVisuals'
 
 const DEFAULT_CATEGORIES = [
   'Food',
@@ -49,6 +50,8 @@ function Budgets({
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
   const [deletingId, setDeletingId] = useState(null)
+  const [actionError, setActionError] = useState('')
+  const [confirmBudget, setConfirmBudget] = useState(null)
 
   const categorySuggestions = useMemo(() => {
     const seen = new Map()
@@ -215,17 +218,14 @@ function Budgets({
     setShowForm(true)
   }
 
-  const handleDelete = async (budget) => {
-    const budgetTitle =
-      budget.scope === 'overall'
-        ? `Overall ${budget.period === 'weekly' ? 'Weekly' : 'Monthly'} Budget`
-        : `${budget.category} (${budget.period === 'weekly' ? 'Weekly' : 'Monthly'})`
+  const handleDelete = (budget) => {
+    setActionError('')
+    setConfirmBudget(budget)
+  }
 
-    const confirmed = window.confirm(
-      `Are you sure you want to delete "${budgetTitle}"?`
-    )
-    if (!confirmed) return
-
+  const confirmDeleteBudget = async () => {
+    if (!confirmBudget) return
+    const budget = confirmBudget
     try {
       setDeletingId(budget._id)
       await deleteBudget(budget._id)
@@ -238,9 +238,10 @@ function Budgets({
         await onRefreshBudgets()
       }
     } catch (error) {
-      alert(error.message || 'Failed to delete budget.')
+      setActionError(error.message || 'Failed to delete budget.')
     } finally {
       setDeletingId(null)
+      setConfirmBudget(null)
     }
   }
 
@@ -651,7 +652,31 @@ function Budgets({
             })}
           </div>
         )}
+        {actionError && (
+          <p className="form-error" role="alert" style={{ marginTop: '12px' }}>
+            {actionError}
+          </p>
+        )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmBudget)}
+        title="Delete budget?"
+        message={
+          confirmBudget
+            ? `Are you sure you want to delete "${
+                confirmBudget.scope === 'overall'
+                  ? `Overall ${confirmBudget.period === 'weekly' ? 'Weekly' : 'Monthly'} Budget`
+                  : `${confirmBudget.category} (${confirmBudget.period === 'weekly' ? 'Weekly' : 'Monthly'})`
+              }"? Your recorded transactions will not be affected.`
+            : ''
+        }
+        confirmLabel="Delete Budget"
+        danger
+        busy={Boolean(deletingId)}
+        onConfirm={confirmDeleteBudget}
+        onCancel={() => !deletingId && setConfirmBudget(null)}
+      />
     </section>
   )
 }

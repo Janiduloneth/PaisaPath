@@ -8,11 +8,9 @@ import {
   formatMonthLabel,
   compareDatesDesc,
 } from './utils/dateUtils'
+import { escapeCsvCell, roundMoney } from './utils/formatUtils'
 
-const round2 = (value) => {
-  const num = Number(value) || 0
-  return Math.sign(num) * (Math.round((Math.abs(num) + Number.EPSILON) * 100) / 100)
-}
+const round2 = (value) => roundMoney(value, 2)
 
 const formatAmount = (amount) =>
   Math.abs(round2(amount)).toLocaleString('en-LK', {
@@ -68,7 +66,7 @@ const [endDate, setEndDate] = useState('')
       savings: 0,
     }
 
-    const categories = {}
+    const categories = new Map()
 
     filteredTransactions.forEach((transaction) => {
       const amount = Number(transaction.amount) || 0
@@ -80,15 +78,20 @@ const [endDate, setEndDate] = useState('')
       } else if (transaction.type === 'expense') {
         totals.expenses += amount
 
-        const category = transaction.category || 'Other'
-        categories[category] = (categories[category] || 0) + amount
+        const rawLabel = (transaction.category || 'Other').trim() || 'Other'
+        const catKey = rawLabel.toLowerCase()
+        const existing = categories.get(catKey)
+        categories.set(catKey, {
+          name: existing?.name || rawLabel,
+          amount: (existing?.amount || 0) + amount,
+        })
       } else if (transaction.type === 'saving') {
         totals.savings += amount
       }
     })
 
-    const categoryList = Object.entries(categories)
-      .map(([name, amount]) => ({ name, amount: round2(amount) }))
+    const categoryList = Array.from(categories.values())
+      .map(({ name, amount }) => ({ name, amount: round2(amount) }))
       .sort((a, b) => b.amount - a.amount)
 
     totals.income = round2(totals.income)
@@ -128,16 +131,7 @@ const [endDate, setEndDate] = useState('')
         ? Boolean(selectedYear && /^\d{4}$/.test(String(selectedYear).trim()))
         : Boolean(startDate && endDate && startDate <= endDate)
 
-  const escapeCSV = (value) => {
-    const str = String(value ?? '')
-    // Neutralize CSV formula injection even when preceded by leading spaces or newlines
-    const raw =
-      typeof value === 'string' && /^[\s\r\n]*[=+\-@\t\r]/.test(str)
-        ? `'${str}`
-        : str
-
-    return `"${raw.replace(/"/g, '""')}"`
-  }
+  const escapeCSV = escapeCsvCell
 
   const downloadCSV = () => {
     if (!isValidPeriod) return
@@ -415,39 +409,61 @@ link.download = `PaisaPath-Report-${reportType}-${filePeriod}.csv`
             </p>
           </div>
         ) : (
-          <div className="report-table-wrapper">
-            <table className="report-table">
+          <div
+            className="report-table-wrapper"
+            tabIndex={0}
+            aria-label="Transaction history table"
+          >
+            <table className="report-table report-table-responsive">
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Description</th>
+                  <th className="report-col-date">Date</th>
+                  <th className="report-col-desc">Description</th>
                   <th>Category</th>
-                  <th>Type</th>
-                  <th>Amount</th>
+                  <th className="report-col-type">Type</th>
+                  <th className="report-col-amount">Amount</th>
                 </tr>
               </thead>
 
               <tbody>
                 {[...report.transactions]
                   .sort((a, b) => compareDatesDesc(a.date, b.date))
-                  .map((transaction) => (
-                    <tr key={transaction._id}>
-                      <td>
-                        {formatDisplayDate(transaction.date) || '—'}
-                      </td>
+                  .map((transaction) => {
+                    const isExpense = transaction.type === 'expense'
+                    const isIncome = transaction.type === 'income'
+                    return (
+                      <tr key={transaction._id}>
+                        <td className="report-col-date" data-label="Date">
+                          {formatDisplayDate(transaction.date) || '—'}
+                        </td>
 
-                      <td>{transaction.name || '—'}</td>
-                      <td>{transaction.category || '—'}</td>
-                      <td>
-                        <span className={`report-type-badge ${transaction.type}`}>
-                          {transaction.type || '—'}
-                        </span>
-                      </td>
-                      <td>
-                        Rs. {formatAmount(transaction.amount)}
-                      </td>
-                    </tr>
-                  ))}
+                        <td className="report-col-desc" data-label="Description">
+                          {transaction.name || '—'}
+                        </td>
+                        <td data-label="Category">
+                          {transaction.category || '—'}
+                        </td>
+                        <td className="report-col-type" data-label="Type">
+                          <span className={`report-type-badge ${transaction.type}`}>
+                            {transaction.type || '—'}
+                          </span>
+                        </td>
+                        <td
+                          className={`report-col-amount ${
+                            isIncome
+                              ? 'amount-income'
+                              : isExpense
+                                ? 'amount-expense'
+                                : ''
+                          }`}
+                          data-label="Amount"
+                        >
+                          {isExpense ? '-' : isIncome ? '+' : ''}Rs.{' '}
+                          {formatAmount(transaction.amount)}
+                        </td>
+                      </tr>
+                    )
+                  })}
               </tbody>
             </table>
           </div>

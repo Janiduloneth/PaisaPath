@@ -9,6 +9,7 @@ import {
   processRecurringTransactions,
 } from './api/api'
 import { formatDisplayDate, getDateKey } from './utils/dateUtils'
+import { ConfirmDialog } from './components/FinTechVisuals'
 
 const formatAmount = (amount) =>
   Number(amount || 0).toLocaleString('en-US', {
@@ -51,6 +52,8 @@ function RecurringTransactions({
   const [saving, setSaving] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [busyId, setBusyId] = useState(null)
+  const [actionError, setActionError] = useState('')
+  const [confirmAction, setConfirmAction] = useState(null)
 
   const categorySuggestions = useMemo(() => {
     const seen = new Map()
@@ -202,23 +205,9 @@ function RecurringTransactions({
     }
   }
 
-  const handleAction = async (rule, action) => {
+  const executeRuleAction = async (rule, action) => {
     setStatusNotice('')
-
-    if (action === 'cancel') {
-      const confirmed = window.confirm(
-        `Cancel "${rule.name}"? Already-recorded transactions will remain in your history.`
-      )
-      if (!confirmed) return
-    }
-
-    if (action === 'delete') {
-      const confirmed = window.confirm(
-        `Delete "${rule.name}"? Already-recorded transactions will remain in your history.`
-      )
-      if (!confirmed) return
-    }
-
+    setActionError('')
     try {
       setBusyId(rule._id)
       if (action === 'pause') {
@@ -240,10 +229,19 @@ function RecurringTransactions({
         await onRefreshAll()
       }
     } catch (error) {
-      alert(error.message || 'Action failed.')
+      setActionError(error.message || 'Action failed.')
     } finally {
       setBusyId(null)
+      setConfirmAction(null)
     }
+  }
+
+  const handleAction = (rule, action) => {
+    if (action === 'cancel' || action === 'delete') {
+      setConfirmAction({ rule, action })
+      return
+    }
+    executeRuleAction(rule, action)
   }
 
   return (
@@ -656,7 +654,29 @@ function RecurringTransactions({
             })}
           </div>
         )}
+        {actionError && (
+          <p className="form-error" role="alert" style={{ marginTop: '12px' }}>
+            {actionError}
+          </p>
+        )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        title={
+          confirmAction?.action === 'cancel'
+            ? `Cancel "${confirmAction.rule.name}"?`
+            : `Delete "${confirmAction?.rule?.name || ''}"?`
+        }
+        message="Already-recorded transactions will remain untouched in your transaction history."
+        confirmLabel={confirmAction?.action === 'cancel' ? 'Cancel Schedule' : 'Delete Schedule'}
+        danger
+        busy={Boolean(busyId)}
+        onConfirm={() =>
+          confirmAction && executeRuleAction(confirmAction.rule, confirmAction.action)
+        }
+        onCancel={() => !busyId && setConfirmAction(null)}
+      />
     </section>
   )
 }

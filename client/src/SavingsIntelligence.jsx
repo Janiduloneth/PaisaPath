@@ -8,6 +8,7 @@ import {
   deleteSavingsPlan,
 } from './api/api'
 import { formatDisplayDate, getDateKey } from './utils/dateUtils'
+import { ConfirmDialog } from './components/FinTechVisuals'
 
 const formatAmount = (amount) =>
   Number(amount || 0).toLocaleString('en-US', {
@@ -46,6 +47,7 @@ function SavingsIntelligence({
   const [planNotice, setPlanNotice] = useState('')
   const [savingPlan, setSavingPlan] = useState(false)
   const [busyPlanId, setBusyPlanId] = useState(null)
+  const [confirmDeletePlan, setConfirmDeletePlan] = useState(null)
 
   const summary = intelligence?.summary || null
   const recommendations = intelligence?.recommendations || []
@@ -140,15 +142,9 @@ function SavingsIntelligence({
     setShowPlanForm(true)
   }
 
-  const handlePlanAction = async (plan, action) => {
+  const executePlanAction = async (plan, action) => {
     setPlanNotice('')
-    if (action === 'delete') {
-      const confirmed = window.confirm(
-        `Delete savings plan "${plan.name}"? Recorded savings will remain unchanged.`
-      )
-      if (!confirmed) return
-    }
-
+    setPlanError('')
     try {
       setBusyPlanId(plan._id)
       if (action === 'pause') {
@@ -170,10 +166,19 @@ function SavingsIntelligence({
 
       if (onRefreshAll) await onRefreshAll()
     } catch (error) {
-      alert(error.message || 'Action failed.')
+      setPlanError(error.message || 'Action failed.')
     } finally {
       setBusyPlanId(null)
+      setConfirmDeletePlan(null)
     }
+  }
+
+  const handlePlanAction = (plan, action) => {
+    if (action === 'delete') {
+      setConfirmDeletePlan(plan)
+      return
+    }
+    executePlanAction(plan, action)
   }
 
   return (
@@ -678,6 +683,17 @@ function SavingsIntelligence({
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmDeletePlan)}
+        title={`Delete savings plan "${confirmDeletePlan?.name || ''}"?`}
+        message="Your already-recorded savings contributions and goal balances will remain unchanged."
+        confirmLabel="Delete Plan"
+        danger
+        busy={Boolean(busyPlanId)}
+        onConfirm={() => confirmDeletePlan && executePlanAction(confirmDeletePlan, 'delete')}
+        onCancel={() => !busyPlanId && setConfirmDeletePlan(null)}
+      />
     </div>
   )
 }

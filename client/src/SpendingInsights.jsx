@@ -1,13 +1,16 @@
 
 import { useMemo } from 'react'
 import { getMonthKey, getRecentMonthKeys } from './utils/dateUtils'
+import { roundMoney } from './utils/formatUtils'
 import {
   CashFlowTrendChart,
   SpendingDonutChart,
 } from './components/FinTechVisuals'
 
+const roundCurrency = (value) => roundMoney(value, 2)
+
 const formatAmount = (amount) =>
-  Number(amount || 0).toLocaleString('en-LK', {
+  Math.abs(roundCurrency(amount)).toLocaleString('en-LK', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
   })
@@ -28,7 +31,7 @@ function SpendingInsights({ transactions = [], loading = false, loadError = '' }
       months.map((month) => [month.key, month])
     )
 
-    const categoryTotals = {}
+    const categoryTotals = new Map()
 
     transactions.forEach((transaction) => {
       const amount = Number(transaction.amount) || 0
@@ -40,11 +43,11 @@ function SpendingInsights({ transactions = [], loading = false, loadError = '' }
 
       if (month) {
         if (transaction.type === 'income') {
-          month.income += amount
+          month.income = roundCurrency(month.income + amount)
         } else if (transaction.type === 'expense') {
-          month.expenses += amount
+          month.expenses = roundCurrency(month.expenses + amount)
         } else if (transaction.type === 'saving') {
-          month.savings += amount
+          month.savings = roundCurrency(month.savings + amount)
         }
       }
 
@@ -52,22 +55,24 @@ function SpendingInsights({ transactions = [], loading = false, loadError = '' }
         transactionMonthKey === currentMonthKey &&
         transaction.type === 'expense'
       ) {
-        const category = transaction.category || 'Other'
-
-        categoryTotals[category] =
-          (categoryTotals[category] || 0) + amount
+        const rawLabel = (transaction.category || 'Other').trim() || 'Other'
+        const catKey = rawLabel.toLowerCase()
+        const existing = categoryTotals.get(catKey)
+        categoryTotals.set(catKey, {
+          name: existing?.name || rawLabel,
+          amount: roundCurrency((existing?.amount || 0) + amount),
+        })
       }
     })
 
     const currentMonth = monthMap.get(currentMonthKey)
 
-    const categories = Object.entries(categoryTotals)
-      .map(([name, amount]) => ({ name, amount }))
-      .sort((a, b) => b.amount - a.amount)
+    const categories = Array.from(categoryTotals.values()).sort(
+      (a, b) => b.amount - a.amount
+    )
 
-    const totalCategorySpending = categories.reduce(
-      (total, category) => total + category.amount,
-      0
+    const totalCategorySpending = roundCurrency(
+      categories.reduce((total, category) => total + category.amount, 0)
     )
 
     const highestCategory = categories[0] || null

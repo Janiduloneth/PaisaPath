@@ -9,6 +9,8 @@ import {
   deleteHolding,
 } from './api/api'
 import { formatDisplayDate } from './utils/dateUtils'
+import { formatMoney } from './utils/formatUtils'
+import { ConfirmDialog } from './components/FinTechVisuals'
 
 const CURRENCY_SYMBOLS = {
   LKR: 'Rs.',
@@ -21,14 +23,7 @@ const CURRENCY_SYMBOLS = {
   JPY: '¥',
 }
 
-const formatCurrency = (amount, code = 'LKR') => {
-  const decimals = code === 'JPY' ? 0 : 2
-  const symbol = CURRENCY_SYMBOLS[code] || `${code} `
-  return `${symbol} ${Number(amount || 0).toLocaleString('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: decimals,
-  })}`
-}
+const formatCurrency = (amount, code = 'LKR') => formatMoney(amount, code)
 
 function AdvancedFinance({
   accountsData = null,
@@ -39,6 +34,9 @@ function AdvancedFinance({
 }) {
   const [tab, setTab] = useState('accounts')
   const [notice, setNotice] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [confirmState, setConfirmState] = useState(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
 
   // Account form
   const [showAccForm, setShowAccForm] = useState(false)
@@ -201,15 +199,27 @@ function AdvancedFinance({
     }
   }
 
-  const handleDeleteAccount = async (acc) => {
-    if (!window.confirm(`Delete account "${acc.name}"?`)) return
-    try {
-      await deleteAccount(acc._id)
-      setNotice(`Account "${acc.name}" deleted.`)
-      if (onRefreshAll) await onRefreshAll()
-    } catch (error) {
-      alert(error.message || 'Failed to delete account.')
-    }
+  const handleDeleteAccount = (acc) => {
+    setActionError('')
+    setConfirmState({
+      title: `Delete "${acc.name}"?`,
+      message:
+        'Removing this account deletes it from your tracked accounts. Accounts with recorded transfer history are protected to preserve your audit trail.',
+      confirmLabel: 'Delete Account',
+      onConfirm: async () => {
+        try {
+          setConfirmBusy(true)
+          await deleteAccount(acc._id)
+          setNotice(`Account "${acc.name}" deleted.`)
+          if (onRefreshAll) await onRefreshAll()
+        } catch (error) {
+          setActionError(error.message || 'Failed to delete account.')
+        } finally {
+          setConfirmBusy(false)
+          setConfirmState(null)
+        }
+      },
+    })
   }
 
   const resetHoldingForm = () => {
@@ -290,6 +300,7 @@ function AdvancedFinance({
   }
 
   const handleSaveManualPrice = async (holding) => {
+    setActionError('')
     try {
       await updateHolding(holding._id, {
         currentPrice: newPriceValue === '' ? null : Number(newPriceValue),
@@ -299,19 +310,31 @@ function AdvancedFinance({
       setNewPriceValue('')
       if (onRefreshAll) await onRefreshAll()
     } catch (error) {
-      alert(error.message || 'Failed to update valuation price.')
+      setActionError(error.message || 'Failed to update valuation price.')
     }
   }
 
-  const handleDeleteHolding = async (holding) => {
-    if (!window.confirm(`Delete holding "${holding.name}"?`)) return
-    try {
-      await deleteHolding(holding._id)
-      setNotice(`Holding "${holding.name}" deleted.`)
-      if (onRefreshAll) await onRefreshAll()
-    } catch (error) {
-      alert(error.message || 'Failed to delete holding.')
-    }
+  const handleDeleteHolding = (holding) => {
+    setActionError('')
+    setConfirmState({
+      title: `Delete holding "${holding.name}"?`,
+      message:
+        'This permanently removes the manual investment holding record from your portfolio view.',
+      confirmLabel: 'Delete Holding',
+      onConfirm: async () => {
+        try {
+          setConfirmBusy(true)
+          await deleteHolding(holding._id)
+          setNotice(`Holding "${holding.name}" deleted.`)
+          if (onRefreshAll) await onRefreshAll()
+        } catch (error) {
+          setActionError(error.message || 'Failed to delete holding.')
+        } finally {
+          setConfirmBusy(false)
+          setConfirmState(null)
+        }
+      },
+    })
   }
 
   const priorityOrder = { high: 1, medium: 2, low: 3 }
@@ -352,8 +375,14 @@ function AdvancedFinance({
           </div>
         </div>
 
+        {actionError && (
+          <p className="form-error" role="alert" style={{ marginBottom: '14px' }}>
+            {actionError}
+          </p>
+        )}
+
         {notice && (
-          <div className="recurring-notice">
+          <div className="recurring-notice" role="status">
             <span>{notice}</span>
             <button type="button" className="text-button" onClick={() => setNotice('')}>
               Dismiss
@@ -432,8 +461,9 @@ function AdvancedFinance({
                 <h3>{editingAccountId ? 'Edit Account' : 'Add Account'}</h3>
                 <div className="form-grid">
                   <div className="form-group">
-                    <label>Account Name *</label>
+                    <label htmlFor="acc-name">Account Name *</label>
                     <input
+                      id="acc-name"
                       type="text"
                       value={accForm.name}
                       onChange={(e) => setAccForm((p) => ({ ...p, name: e.target.value }))}
@@ -442,8 +472,9 @@ function AdvancedFinance({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Account Type *</label>
+                    <label htmlFor="acc-type">Account Type *</label>
                     <select
+                      id="acc-type"
                       value={accForm.accountType}
                       onChange={(e) => setAccForm((p) => ({ ...p, accountType: e.target.value }))}
                     >
@@ -456,8 +487,9 @@ function AdvancedFinance({
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Currency *</label>
+                    <label htmlFor="acc-currency">Currency *</label>
                     <select
+                      id="acc-currency"
                       value={accForm.currency}
                       onChange={(e) => setAccForm((p) => ({ ...p, currency: e.target.value }))}
                     >
@@ -467,8 +499,9 @@ function AdvancedFinance({
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Current Balance *</label>
+                    <label htmlFor="acc-balance">Current Balance *</label>
                     <input
+                      id="acc-balance"
                       type="number"
                       step={accForm.currency === 'JPY' ? '1' : '0.01'}
                       value={accForm.balance}
@@ -477,8 +510,9 @@ function AdvancedFinance({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Institution</label>
+                    <label htmlFor="acc-institution">Institution</label>
                     <input
+                      id="acc-institution"
                       type="text"
                       value={accForm.institution}
                       onChange={(e) => setAccForm((p) => ({ ...p, institution: e.target.value }))}
@@ -498,8 +532,9 @@ function AdvancedFinance({
                 <h3>Transfer Between Accounts</h3>
                 <div className="form-grid">
                   <div className="form-group">
-                    <label>From Account *</label>
+                    <label htmlFor="tr-from">From Account *</label>
                     <select
+                      id="tr-from"
                       value={transferForm.fromAccountId}
                       onChange={(e) =>
                         setTransferForm((p) => ({ ...p, fromAccountId: e.target.value }))
@@ -513,8 +548,9 @@ function AdvancedFinance({
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>To Account *</label>
+                    <label htmlFor="tr-to">To Account *</label>
                     <select
+                      id="tr-to"
                       value={transferForm.toAccountId}
                       onChange={(e) =>
                         setTransferForm((p) => ({ ...p, toAccountId: e.target.value }))
@@ -528,13 +564,14 @@ function AdvancedFinance({
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>
+                    <label htmlFor="tr-amount">
                       Amount ({selectedFrom?.currency || 'LKR'}) *
                     </label>
                     <input
+                      id="tr-amount"
                       type="number"
-                      min="0.01"
-                      step="0.01"
+                      min={selectedFrom?.currency === 'JPY' ? '1' : '0.01'}
+                      step={selectedFrom?.currency === 'JPY' ? '1' : '0.01'}
                       value={transferForm.amount}
                       onChange={(e) =>
                         setTransferForm((p) => ({ ...p, amount: e.target.value }))
@@ -544,10 +581,11 @@ function AdvancedFinance({
                   </div>
                   {needsExchangeRate && (
                     <div className="form-group">
-                      <label>
+                      <label htmlFor="tr-rate">
                         Exchange Rate (1 {selectedFrom.currency} → {selectedTo.currency}) *
                       </label>
                       <input
+                        id="tr-rate"
                         type="number"
                         min="0.0001"
                         step="0.0001"
@@ -617,25 +655,25 @@ function AdvancedFinance({
             {transfers.length > 0 && (
               <div className="fi-subpanel">
                 <h4>Recent Account Transfers (Excluded from Income/Expense Totals)</h4>
-                <div className="report-table-wrapper" style={{ marginTop: '12px' }}>
-                  <table className="report-table">
+                <div className="report-table-wrapper" tabIndex={0} style={{ marginTop: '12px' }}>
+                  <table className="report-table report-table-responsive">
                     <thead>
                       <tr>
-                        <th>Date</th>
+                        <th className="report-col-date">Date</th>
                         <th>From</th>
                         <th>To</th>
-                        <th>Sent</th>
-                        <th>Received</th>
+                        <th className="report-col-amount">Sent</th>
+                        <th className="report-col-amount">Received</th>
                       </tr>
                     </thead>
                     <tbody>
                       {transfers.map((tr) => (
                         <tr key={tr._id}>
-                          <td>{formatDisplayDate(tr.transferDate) || tr.transferDate}</td>
-                          <td>{accountNameMap.get(String(tr.fromAccount)) || 'Account'}</td>
-                          <td>{accountNameMap.get(String(tr.toAccount)) || 'Account'}</td>
-                          <td>{formatCurrency(tr.amount, tr.fromCurrency)}</td>
-                          <td>
+                          <td className="report-col-date" data-label="Date">{formatDisplayDate(tr.transferDate) || tr.transferDate}</td>
+                          <td data-label="From">{accountNameMap.get(String(tr.fromAccount)) || 'Account'}</td>
+                          <td data-label="To">{accountNameMap.get(String(tr.toAccount)) || 'Account'}</td>
+                          <td className="report-col-amount" data-label="Sent">{formatCurrency(tr.amount, tr.fromCurrency)}</td>
+                          <td className="report-col-amount" data-label="Received">
                             {formatCurrency(tr.convertedAmount, tr.toCurrency)}
                             {tr.isConvertedEstimate ? ` (est. @ ${tr.exchangeRate})` : ''}
                           </td>
@@ -705,8 +743,9 @@ function AdvancedFinance({
                 <h3>{editingHoldingId ? 'Edit Investment Holding' : 'Add Manual Holding'}</h3>
                 <div className="form-grid">
                   <div className="form-group">
-                    <label>Asset Name *</label>
+                    <label htmlFor="holding-name">Asset Name *</label>
                     <input
+                      id="holding-name"
                       type="text"
                       value={holdingForm.name}
                       onChange={(e) => setHoldingForm((p) => ({ ...p, name: e.target.value }))}
@@ -715,8 +754,9 @@ function AdvancedFinance({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Symbol / Ticker</label>
+                    <label htmlFor="holding-symbol">Symbol / Ticker</label>
                     <input
+                      id="holding-symbol"
                       type="text"
                       value={holdingForm.symbol}
                       onChange={(e) => setHoldingForm((p) => ({ ...p, symbol: e.target.value }))}
@@ -724,8 +764,9 @@ function AdvancedFinance({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Asset Class *</label>
+                    <label htmlFor="holding-class">Asset Class *</label>
                     <select
+                      id="holding-class"
                       value={holdingForm.assetClass}
                       onChange={(e) => setHoldingForm((p) => ({ ...p, assetClass: e.target.value }))}
                     >
@@ -741,8 +782,9 @@ function AdvancedFinance({
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Currency *</label>
+                    <label htmlFor="holding-currency">Currency *</label>
                     <select
+                      id="holding-currency"
                       value={holdingForm.currency}
                       onChange={(e) => setHoldingForm((p) => ({ ...p, currency: e.target.value }))}
                     >
@@ -752,8 +794,9 @@ function AdvancedFinance({
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Quantity *</label>
+                    <label htmlFor="holding-qty">Quantity *</label>
                     <input
+                      id="holding-qty"
                       type="number"
                       min="0.0001"
                       step="any"
@@ -763,22 +806,24 @@ function AdvancedFinance({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Average Cost / Unit *</label>
+                    <label htmlFor="holding-avg-cost">Average Cost / Unit *</label>
                     <input
+                      id="holding-avg-cost"
                       type="number"
                       min="0"
-                      step="0.01"
+                      step={holdingForm.currency === 'JPY' ? '1' : '0.01'}
                       value={holdingForm.averageCost}
                       onChange={(e) => setHoldingForm((p) => ({ ...p, averageCost: e.target.value }))}
                       required
                     />
                   </div>
                   <div className="form-group">
-                    <label>Manual Current Price (Optional)</label>
+                    <label htmlFor="holding-cur-price">Manual Current Price (Optional)</label>
                     <input
+                      id="holding-cur-price"
                       type="number"
                       min="0"
-                      step="0.01"
+                      step={holdingForm.currency === 'JPY' ? '1' : '0.01'}
                       value={holdingForm.currentPrice}
                       onChange={(e) => setHoldingForm((p) => ({ ...p, currentPrice: e.target.value }))}
                       placeholder="Leave blank if unknown"
@@ -854,7 +899,8 @@ function AdvancedFinance({
                         <input
                           type="number"
                           min="0"
-                          step="0.01"
+                          step={h.currency === 'JPY' ? '1' : '0.01'}
+                          aria-label={`Manual current price for ${h.name} in ${h.currency}`}
                           placeholder={`Manual price (${h.currency})`}
                           value={newPriceValue}
                           onChange={(e) => setNewPriceValue(e.target.value)}
@@ -988,6 +1034,17 @@ function AdvancedFinance({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title || 'Confirm Action'}
+        message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        danger
+        busy={confirmBusy}
+        onConfirm={() => confirmState?.onConfirm && confirmState.onConfirm()}
+        onCancel={() => !confirmBusy && setConfirmState(null)}
+      />
     </section>
   )
 }

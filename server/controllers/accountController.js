@@ -1,5 +1,6 @@
 import Account from '../models/Account.js';
 import AccountTransfer from '../models/AccountTransfer.js';
+import Transaction from '../models/Transaction.js';
 import {
   convertWithExplicitRate,
   parseCurrencyCode,
@@ -431,12 +432,45 @@ export const deleteAccount = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid account ID.' });
     }
 
+    const existing = await Account.findOne({
+      _id: req.params.id,
+      user: req.user._id,
+    });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Account not found.' });
+    }
+
+    if (typeof AccountTransfer.countDocuments === 'function') {
+      const linkedTransfers = await AccountTransfer.countDocuments({
+        user: req.user._id,
+        $or: [{ fromAccount: existing._id }, { toAccount: existing._id }],
+      });
+      if (linkedTransfers > 0) {
+        return res.status(409).json({
+          success: false,
+          message:
+            'This account has recorded transfer history and cannot be deleted without losing transfer traceability. You can edit its balance or rename it instead.',
+        });
+      }
+    }
+
     const deleted = await Account.findOneAndDelete({
       _id: req.params.id,
       user: req.user._id,
     });
     if (!deleted) {
       return res.status(404).json({ success: false, message: 'Account not found.' });
+    }
+
+    if (typeof Transaction.updateMany === 'function') {
+      try {
+        await Transaction.updateMany(
+          { user: req.user._id, account: deleted._id },
+          { $set: { account: null } }
+        );
+      } catch (unlinkErr) {
+        console.error('ACCOUNT UNLINK TRANSACTIONS ERROR:', unlinkErr.message);
+      }
     }
 
     return res.status(200).json({

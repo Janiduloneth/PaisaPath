@@ -7,6 +7,7 @@ import {
   deleteBill,
 } from './api/api'
 import { formatDisplayDate, getDateKey } from './utils/dateUtils'
+import { ConfirmDialog } from './components/FinTechVisuals'
 
 const formatAmount = (amount) =>
   Number(amount || 0).toLocaleString('en-US', {
@@ -50,6 +51,8 @@ function BillsSubscriptions({
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const [busyId, setBusyId] = useState(null)
+  const [actionError, setActionError] = useState('')
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState(null)
 
   const filteredItems = useMemo(() => {
     if (activeTab === 'all') return bills
@@ -181,6 +184,7 @@ function BillsSubscriptions({
 
   const handlePay = async (item) => {
     setNotice('')
+    setActionError('')
     try {
       setBusyId(item._id)
       const res = await payBill(item._id, true)
@@ -189,7 +193,7 @@ function BillsSubscriptions({
         await onRefreshAll()
       }
     } catch (error) {
-      alert(error.message || 'Failed to mark as paid.')
+      setActionError(error.message || 'Failed to mark as paid.')
     } finally {
       setBusyId(null)
     }
@@ -197,6 +201,7 @@ function BillsSubscriptions({
 
   const handleMarkUnpaid = async (item) => {
     setNotice('')
+    setActionError('')
     try {
       setBusyId(item._id)
       await markBillUnpaid(item._id)
@@ -205,18 +210,20 @@ function BillsSubscriptions({
         await onRefreshAll()
       }
     } catch (error) {
-      alert(error.message || 'Failed to mark as unpaid.')
+      setActionError(error.message || 'Failed to mark as unpaid.')
     } finally {
       setBusyId(null)
     }
   }
 
-  const handleDelete = async (item) => {
-    const confirmed = window.confirm(
-      `Delete "${item.name}"? Recorded payment transactions will remain in your history.`
-    )
-    if (!confirmed) return
+  const handleDelete = (item) => {
+    setActionError('')
+    setConfirmDeleteItem(item)
+  }
 
+  const confirmDelete = async () => {
+    if (!confirmDeleteItem) return
+    const item = confirmDeleteItem
     try {
       setBusyId(item._id)
       await deleteBill(item._id)
@@ -226,9 +233,10 @@ function BillsSubscriptions({
         await onRefreshAll()
       }
     } catch (error) {
-      alert(error.message || 'Failed to delete item.')
+      setActionError(error.message || 'Failed to delete item.')
     } finally {
       setBusyId(null)
+      setConfirmDeleteItem(null)
     }
   }
 
@@ -698,7 +706,23 @@ function BillsSubscriptions({
             })}
           </div>
         )}
+        {actionError && (
+          <p className="form-error" role="alert" style={{ marginTop: '12px' }}>
+            {actionError}
+          </p>
+        )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteItem)}
+        title={`Delete "${confirmDeleteItem?.name || ''}"?`}
+        message="Recorded payment transactions will remain untouched in your transaction history."
+        confirmLabel="Delete Bill / Sub"
+        danger
+        busy={Boolean(busyId)}
+        onConfirm={confirmDelete}
+        onCancel={() => !busyId && setConfirmDeleteItem(null)}
+      />
     </section>
   )
 }

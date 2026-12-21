@@ -8,6 +8,7 @@ import User from '../models/User.js';
 import Account from '../models/Account.js';
 import AccountTransfer from '../models/AccountTransfer.js';
 import InvestmentHolding from '../models/InvestmentHolding.js';
+import Transaction from '../models/Transaction.js';
 import {
   convertWithExplicitRate,
   roundForCurrency,
@@ -40,6 +41,8 @@ describe('Phase 7 Accounts, Transfers & Manual Investment Portfolio API', () => 
   let restoreAccount;
   let restoreTransfer;
   let restoreHolding;
+  let restoreTransaction;
+  let unlinkedAccountQueries;
   let userAId;
   let userBId;
   let tokenA;
@@ -119,6 +122,27 @@ describe('Phase 7 Accounts, Transfers & Manual Investment Portfolio API', () => 
       find(query) {
         return makeThenableList(transferStore.filter((t) => matchesQuery(t, query)));
       },
+      async countDocuments(query) {
+        return transferStore.filter((t) => {
+          if (String(t.user) !== String(query.user)) return false;
+          if (Array.isArray(query.$or)) {
+            return query.$or.some(
+              (cond) =>
+                (cond.fromAccount && String(t.fromAccount) === String(cond.fromAccount)) ||
+                (cond.toAccount && String(t.toAccount) === String(cond.toAccount))
+            );
+          }
+          return true;
+        }).length;
+      },
+    });
+
+    unlinkedAccountQueries = [];
+    restoreTransaction = stubProperties(Transaction, {
+      async updateMany(filter, update) {
+        unlinkedAccountQueries.push({ filter, update });
+        return { modifiedCount: 0 };
+      },
     });
 
     restoreHolding = stubProperties(InvestmentHolding, {
@@ -149,6 +173,7 @@ describe('Phase 7 Accounts, Transfers & Manual Investment Portfolio API', () => 
     restoreAccount();
     restoreTransfer();
     restoreHolding();
+    restoreTransaction();
     if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = prevJwtSecret;
   });
@@ -236,6 +261,32 @@ describe('Phase 7 Accounts, Transfers & Manual Investment Portfolio API', () => 
       ).status,
       404
     );
+
+    // Deletion safeguard: account with transfer history returns 409 Conflict
+    const protectedDelete = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/accounts/${bankAcc.body.data._id}`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.equal(protectedDelete.status, 409);
+    assert.match(protectedDelete.body.message, /transfer history/i);
+
+    // Account without transfer history deletes cleanly and unlinks Transaction.account
+    const standalone = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/accounts',
+      headers: { Authorization: `Bearer ${tokenA}` },
+      body: { name: 'Temp Cash', accountType: 'cash', currency: 'LKR', balance: 500 },
+    });
+    assert.equal(standalone.status, 201);
+    const cleanDelete = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/accounts/${standalone.body.data._id}`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.equal(cleanDelete.status, 200);
+    assert.equal(unlinkedAccountQueries.length, 1);
+    assert.equal(unlinkedAccountQueries[0].update.$set.account, null);
   });
 
   it('tracks manual investment holdings honestly without inventing market prices', async () => {

@@ -328,7 +328,7 @@ function App() {
     let sav = 0
     let mInc = 0
     let mExp = 0
-    const byCat = {}
+    const byCat = new Map()
     const trendBuckets = getRecentMonthKeys(6, new Date()).map((m) => ({
       ...m,
       income: 0,
@@ -350,8 +350,13 @@ function App() {
         if (trendBucket) trendBucket.expenses = round2(trendBucket.expenses + amt)
         if (isThisMonth) {
           mExp += amt
-          const category = item.category || 'Other'
-          byCat[category] = (byCat[category] || 0) + amt
+          const rawCat = (item.category || 'Other').trim() || 'Other'
+          const catKey = rawCat.toLowerCase()
+          const prev = byCat.get(catKey)
+          byCat.set(catKey, {
+            category: prev?.category || rawCat,
+            amount: round2((prev?.amount || 0) + amt),
+          })
         }
       } else if (item.type === 'saving') {
         sav += amt
@@ -361,9 +366,7 @@ function App() {
     const rInc = round2(inc)
     const rExp = round2(exp)
     const rSav = round2(sav)
-    const cats = Object.entries(byCat)
-      .map(([category, amount]) => ({ category, amount: round2(amount) }))
-      .sort((a, b) => b.amount - a.amount)
+    const cats = Array.from(byCat.values()).sort((a, b) => b.amount - a.amount)
 
     return {
       totalIncome: rInc,
@@ -1589,8 +1592,8 @@ useEffect(() => {
           </h2>
 
           <div className="balance-footer">
-            <span>↑ Your financial journey is progressing</span>
-            <span>{currentMonthLabel}</span>
+            <span>↑ All-time net across recorded transactions</span>
+            <span>As of {currentMonthLabel}</span>
           </div>
         </div>
 

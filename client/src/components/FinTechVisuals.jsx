@@ -85,13 +85,15 @@ export function CashFlowTrendChart({
     return null
   }
 
-  const maxVal = Math.max(
+  const rawMax = Math.max(
     ...months.map((m) => Math.max(Number(m.income) || 0, Number(m.expenses) || 0)),
-    1
+    0
   )
+  const hasAnyValues = rawMax > 0
+  const maxVal = hasAnyValues ? rawMax : 100
   const width = 560
-  const height = 210
-  const padLeft = 48
+  const height = 216
+  const padLeft = 52
   const padRight = 16
   const padTop = 18
   const padBottom = 34
@@ -100,7 +102,7 @@ export function CashFlowTrendChart({
   const slotW = plotW / months.length
   const barW = Math.min(20, Math.max(10, slotW * 0.26))
 
-  const yTicks = [0, 0.5, 1]
+  const yTicks = hasAnyValues ? [0, 0.5, 1] : [0]
 
   return (
     <div className="ft-chart-card">
@@ -115,6 +117,12 @@ export function CashFlowTrendChart({
           </span>
         </div>
       </div>
+
+      {!hasAnyValues && (
+        <p className="muted-text" style={{ marginBottom: '10px', fontSize: '12px' }}>
+          No income or expense transactions recorded in the last {months.length} months.
+        </p>
+      )}
 
       <div className="ft-svg-scroll">
         <svg
@@ -132,7 +140,7 @@ export function CashFlowTrendChart({
                   y1={y}
                   x2={width - padRight}
                   y2={y}
-                  stroke="rgba(165, 230, 181, 0.1)"
+                  stroke="rgba(165, 230, 181, 0.12)"
                   strokeDasharray={ratio === 0 ? undefined : '4 4'}
                 />
                 <text
@@ -148,36 +156,56 @@ export function CashFlowTrendChart({
           })}
 
           {months.map((m, idx) => {
-            const inc = Number(m.income) || 0
-            const exp = Number(m.expenses) || 0
+            const inc = Math.max(0, Number(m.income) || 0)
+            const exp = Math.max(0, Number(m.expenses) || 0)
             const cx = padLeft + slotW * idx + slotW / 2
-            const incH = (inc / maxVal) * plotH
-            const expH = (exp / maxVal) * plotH
+            const incBarH = inc > 0 ? Math.max(4, (inc / maxVal) * plotH) : 0
+            const expBarH = exp > 0 ? Math.max(4, (exp / maxVal) * plotH) : 0
             const label = m.shortLabel || m.label || m.key
 
             return (
               <g key={m.key || idx}>
-                <rect
-                  x={cx - barW - 3}
-                  y={padTop + plotH - incH}
-                  width={barW}
-                  height={Math.max(inc > 0 ? 3 : 0, incH)}
-                  rx="5"
-                  fill="#7ee8a5"
-                >
-                  <title>{`${label} Income: ${formatMoney(inc, currency)}`}</title>
-                </rect>
-                <rect
-                  x={cx + 3}
-                  y={padTop + plotH - expH}
-                  width={barW}
-                  height={Math.max(exp > 0 ? 3 : 0, expH)}
-                  rx="5"
-                  fill="#f87171"
-                  fillOpacity="0.88"
-                >
-                  <title>{`${label} Expenses: ${formatMoney(exp, currency)}`}</title>
-                </rect>
+                {inc === 0 && exp === 0 ? (
+                  <line
+                    x1={cx - barW}
+                    y1={padTop + plotH - 1}
+                    x2={cx + barW}
+                    y2={padTop + plotH - 1}
+                    stroke="rgba(165, 230, 181, 0.22)"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  >
+                    <title>{`${label}: Income ${formatMoney(0, currency)}, Expenses ${formatMoney(0, currency)}`}</title>
+                  </line>
+                ) : (
+                  <>
+                    {incBarH > 0 && (
+                      <rect
+                        x={cx - barW - 3}
+                        y={padTop + plotH - incBarH}
+                        width={barW}
+                        height={incBarH}
+                        rx="5"
+                        fill="#7ee8a5"
+                      >
+                        <title>{`${label} Income: ${formatMoney(inc, currency)}`}</title>
+                      </rect>
+                    )}
+                    {expBarH > 0 && (
+                      <rect
+                        x={cx + 3}
+                        y={padTop + plotH - expBarH}
+                        width={barW}
+                        height={expBarH}
+                        rx="5"
+                        fill="#f87171"
+                        fillOpacity="0.88"
+                      >
+                        <title>{`${label} Expenses: ${formatMoney(exp, currency)}`}</title>
+                      </rect>
+                    )}
+                  </>
+                )}
                 <text
                   x={cx}
                   y={height - 10}

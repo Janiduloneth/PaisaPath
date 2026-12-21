@@ -7,15 +7,24 @@ import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import { computeFinancialIntelligence } from '../controllers/financialIntelligenceController.js';
 import { computeNetWorthSummary } from '../controllers/netWorthController.js';
 
-const roundCurrency = (value) => Math.round(value * 100) / 100;
+const roundCurrency = (value) => {
+  const num = Number(value) || 0;
+  return (
+    Math.sign(num) *
+    (Math.round((Math.abs(num) + Number.EPSILON) * 100) / 100)
+  );
+};
 const roundPercent = (value) => Math.round(value * 10) / 10;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
-const formatRs = (amount) =>
-  `Rs. ${Number(amount || 0).toLocaleString('en-US', {
+const formatRs = (amount) => {
+  const rounded = roundCurrency(amount);
+  const sign = rounded < 0 ? '-' : '';
+  return `${sign}Rs. ${Math.abs(rounded).toLocaleString('en-US', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
   })}`;
+};
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -549,17 +558,27 @@ export const answerFinancialQuery = ({
         .filter((t) => t.type === 'saving')
         .reduce((s, t) => s + (Number(t.amount) || 0), 0)
     );
+    const periodNetBalance = roundCurrency(
+      totalPeriodIncome - totalPeriodExpenses - totalPeriodSavings
+    );
     const availableBalance = roundCurrency(allIncome - allExpenses - allSavings);
+    const priorPeriodsNet = roundCurrency(availableBalance - periodNetBalance);
+    const reconciliationNote =
+      priorPeriodsNet !== 0
+        ? ` (${formatRs(priorPeriodsNet)} from prior periods plus ${formatRs(periodNetBalance)} in ${periodDescriptor})`
+        : '';
 
     return {
       intent: 'spending_and_balance_summary',
-      answer: `For ${periodDescriptor}, your recorded income is ${formatRs(totalPeriodIncome)}, expenses are ${formatRs(totalPeriodExpenses)}, and savings are ${formatRs(totalPeriodSavings)}. Your overall available balance across all recorded transactions is ${formatRs(availableBalance)}.`,
+      answer: `For ${periodDescriptor}, your recorded income is ${formatRs(totalPeriodIncome)}, expenses are ${formatRs(totalPeriodExpenses)}, and savings are ${formatRs(totalPeriodSavings)}, giving a period net balance of ${formatRs(periodNetBalance)}. Your all-time available balance across all recorded transactions is ${formatRs(availableBalance)}${reconciliationNote}.`,
       supportingMetrics: {
         period: activeRange.label,
         periodIncome: totalPeriodIncome,
         periodExpenses: totalPeriodExpenses,
         periodSavings: totalPeriodSavings,
+        periodNetBalance,
         availableBalance,
+        priorPeriodsNet,
       },
       uncertaintyNote: 'Calculated strictly from your authenticated PaisaPath records.',
     };

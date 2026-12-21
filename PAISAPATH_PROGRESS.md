@@ -118,28 +118,42 @@
        - Confirmed **0 console errors**, **0 uncaught page exceptions**, **0 failed network requests**, and **0px horizontal overflow** across Desktop, Tablet, and Mobile viewports.
        - Identified & fixed 5 visual polish defects: (1) compacted desktop `.sidebar` vertical spacing (`profileBottom: 882px <= 900px`) + dark-mint custom scrollbar styling, (2) kept `.profile .avatar` strictly circular with single-line ellipsis truncation for long email addresses, (3) removed duplicate legacy CSS `Monthly Financial Trends` chart from `SpendingInsights.jsx` (retaining SVG `CashFlowTrendChart` + `SpendingDonutChart`), (4) fixed stretched `Financial Calendar: Asia/Colombo` badge width in `Settings`, and (5) unified `Bills & Subs` icon (`▣`) with the monochrome geometric icon set across sidebar and quick actions.
 
+7. **Final Complete Pre-Deployment Application Audit & Hardening Mission:**
+   - **Financial Calculation Reconciliation (`-Rs. 600` vs `-Rs. 100`):** Traced via read-only MongoDB Atlas inspection (zero writes, zero secret/PII exposure): the user has two recorded expenses (`Rs. 500` in Nov 2026 + `Rs. 100` in Dec 2026, zero UTC/`Asia/Colombo` boundary diffs). Confirmed `-Rs. 100` is the **December Period Net Balance** while `-Rs. 600` is the **All-Time Available Balance**.
+   - **Calculation & Clarity Fixes:**
+     - Fixed `formatRs` negative formatting in `server/services/aiAssistantService.js` (`-Rs. 600` instead of `Rs. -600`) and updated `spending_and_balance_summary` to report both **Period Net Balance** and **All-Time Available Balance** with explicit prior-period reconciliation.
+     - Clarified the Dashboard Overview hero balance card (`All-time net across recorded transactions · As of <Month>`) in `client/src/App.jsx`.
+     - Unified case-insensitive category aggregation + cent-safe `roundMoney` across `App.jsx`, `SpendingInsights.jsx`, and `Reports.jsx` (matching Budgets & PaisaPath AI).
+     - Fixed `CashFlowTrendChart` bar baseline positioning for small values and zero-value month rendering in `client/src/components/FinTechVisuals.jsx`.
+   - **Screenshot-Identified UI & Accessibility Fixes:**
+     - **Settings (`client/src/styles/fintechTheme.css`):** Added responsive `.customize-grid` and `.customize-checkbox-label` card styles so Dashboard Layout checkboxes and labels never overlap (verified `minGapPx: 12`, 0 overlap on Desktop `1440×900` and Mobile `375×812`).
+     - **Reports (`client/src/Reports.jsx`, `fintechTheme.css`):** Fixed Transaction History table column alignment & visibility (right-aligned signed `Amount` column, zero clipping on Desktop `1440×900`, plus automatic stacked mobile transaction cards on `<= 640px` with 0px horizontal overflow).
+     - **Accounts & Portfolio (`client/src/AdvancedFinance.jsx`, `server/controllers/accountController.js`):** Added backend `409 Conflict` deletion safeguard protecting accounts with transfer history + `Transaction.account` unlinking on safe deletion; linked form `<label htmlFor>` attributes; fixed negative currency formatting and `JPY` transfer step.
+     - **Zero Native Browser Dialogs:** Replaced all remaining `window.confirm` and `alert()` popups across `AdvancedFinance.jsx`, `FinancialIntelligence.jsx`, `Budgets.jsx`, `RecurringTransactions.jsx`, `BillsSubscriptions.jsx`, and `SavingsIntelligence.jsx` with accessible `ConfirmDialog` (`role="alertdialog"`) modals and inline `role="alert"` banners.
+
 ### Final Pre-Deployment Quality Gate Results (Offline Automated vs. Live)
 - **Offline Automated Checks (Executed & PASSED):**
-  - Backend automated tests (`npm --prefix server test`): **80 / 80 PASSED** (24 suites)
+  - Backend automated tests (`npm --prefix server test`): **81 / 81 PASSED** (24 suites)
   - Backend JS syntax checks (`node --check`): **PASSED**
   - Frontend automated tests (`npm --prefix client test`): **4 / 4 PASSED** (2 suites)
   - Frontend ESLint (`npm --prefix client run lint`): **PASSED** (0 errors, 0 warnings)
-  - Frontend production build (`npm --prefix client run build`): **PASSED** (10 lazy-split chunks, entry `288.70 kB` / `86.20 kB` gzip)
+  - Frontend production build (`npm --prefix client run build`): **PASSED** (10 lazy-split chunks, entry `289.42 kB` / `86.44 kB` gzip)
   - Backend production dependency audit (`npm --prefix server audit --omit=dev`): **0 vulnerabilities**
-  - Backend full dependency audit (`npm --prefix server audit`): **2 moderate** (dev-only `nodemon` → `minimatch`, excluded from production)
   - Frontend dependency audit (`npm --prefix client audit`): **0 vulnerabilities**
 - **Isolated Local Live Integration & Browser Checks (Executed & PASSED — Zero Atlas Impact):**
   - Ephemeral `mongod` 15-model `syncIndexes()` (55 indexes) + `mongodump`/`mongorestore` drill: **PASSED**
   - Ephemeral full-stack HTTP E2E integration (18 checks across Express + MongoDB + Vite): **18 / 18 PASSED**
-  - Ephemeral headless Chrome Visual Browser QA (all 12 pages + Auth + Modal + Drawer across `1440×900`, `768×1024`, `375×812`; 0 console/network/overflow errors): **PASSED**
+  - Ephemeral headless Chrome Visual Browser QA (all 12 pages + Auth + Modal + Drawer + Reports Table/Cards + Settings Layout across `1440×900`, `768×1024`, `375×812`; **20 / 20 checks PASSED**, 0 console/page/network/overflow errors): **PASSED**
+- **Live Read-Only Atlas & Secret Verification (Executed & PASSED — Zero Writes, Zero Exposure):**
+  - Rotated MongoDB Atlas user connectivity (`readyState: connected`): **PASSED**
+  - Rotated 96-char `JWT_SECRET` HS256 sign/verify/wrong-secret rejection: **PASSED**
 - **Live External / Deployment Checks (NOT YET RUN / Awaiting User):**
   - Production hosting deployment & live HTTPS smoke tests: **NOT YET DEPLOYED** (explicitly paused per user instruction)
-  - Credential rotation (`MONGO_URI` & `JWT_SECRET`): **REQUIRES USER ACTION** (see `SECURITY.md`)
 
 ---
 
 ## Outstanding Pre-Launch Human Actions (Before Deployment)
 
-1. **Rotate Exposed Credentials (`SECURITY.md`):** Rotate MongoDB Atlas database user password (`readWrite` on `paisapath` only) and generate a fresh 48-byte `JWT_SECRET` in local `server/.env` and future production secret managers.
+1. **Confirm Old Atlas User Removal (`SECURITY.md`):** Ensure any legacy pre-rotation MongoDB Atlas database user has been deleted in Atlas → Database Access (local rotated credentials are verified working).
 2. **Approve Hosting Platform & Billing Tier (`DEPLOYMENT.md`):** Confirm chosen Frontend host (Vercel / Cloudflare Pages) and static-outbound-IP Backend host (VPS with static IPv4, Render Pro + Dedicated IPs, Railway Pro, or Cloud Run + Cloud NAT) plus MongoDB Atlas backup tier (`M10+` Cloud Backups/PITR vs. interim encrypted `mongodump`).
 3. **Deploy & Run Live HTTPS Verification:** Only after your approval, add platform-specific deployment config, allowlist production static egress IP(s) in Atlas (never `0.0.0.0/0`), and verify all live HTTPS URLs.

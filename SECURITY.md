@@ -6,7 +6,9 @@ This document describes PaisaPath's implemented security controls, incident resp
 
 ## 1. Security Incident Review & Mandatory Credential Rotation
 
-During earlier local development troubleshooting, the project's local `MONGO_URI` (MongoDB Atlas database credentials) and `JWT_SECRET` were treated as potentially exposed in developer logs/history. **Both credentials MUST be rotated before deploying to production or onboarding real users.**
+During earlier local development troubleshooting, the project's local `MONGO_URI` (MongoDB Atlas database credentials) and `JWT_SECRET` were treated as potentially exposed in developer logs/history.
+
+> **Verification Status (Local Environment):** Read-only verification confirmed that the rotated MongoDB Atlas database user connects cleanly (`readyState: connected`, zero destructive operations) and `JWT_SECRET` is configured at 96 characters (48 bytes) and passes HS256 sign/verify/rejection checks without exposing either secret. Remember to confirm the legacy compromised Atlas user has been removed in Atlas → Database Access and to configure fresh production secrets in your hosting provider's encrypted secret manager.
 
 > Never print, share, commit, or paste secret values into Git, chat logs, screenshots, or `client/` `VITE_*` variables.
 

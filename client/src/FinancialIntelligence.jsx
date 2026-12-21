@@ -10,6 +10,7 @@ import {
 } from './api/api'
 import { formatDisplayDate } from './utils/dateUtils'
 import {
+  ConfirmDialog,
   HealthScoreGauge,
   NetWorthHistoryChart,
 } from './components/FinTechVisuals'
@@ -70,6 +71,9 @@ function FinancialIntelligence({
   const [payingDebtId, setPayingDebtId] = useState(null)
   const [paymentAmount, setPaymentAmount] = useState('')
   const [notice, setNotice] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [confirmState, setConfirmState] = useState(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
 
   const health = intelligence?.healthScore || null
   const cashFlow = intelligence?.cashFlowForecast || null
@@ -144,15 +148,27 @@ function FinancialIntelligence({
     }
   }
 
-  const handleDeleteNwItem = async (item) => {
-    if (!window.confirm(`Delete "${item.name}" from net worth tracking?`)) return
-    try {
-      await deleteNetWorthItem(item._id)
-      setNotice(`"${item.name}" removed.`)
-      if (onRefreshAll) await onRefreshAll()
-    } catch (error) {
-      alert(error.message || 'Failed to delete item.')
-    }
+  const handleDeleteNwItem = (item) => {
+    setActionError('')
+    setConfirmState({
+      title: `Delete "${item.name}"?`,
+      message:
+        'Removing this asset or liability recalculates your net worth and records an updated snapshot.',
+      confirmLabel: 'Delete Item',
+      onConfirm: async () => {
+        try {
+          setConfirmBusy(true)
+          await deleteNetWorthItem(item._id)
+          setNotice(`"${item.name}" removed.`)
+          if (onRefreshAll) await onRefreshAll()
+        } catch (error) {
+          setActionError(error.message || 'Failed to delete item.')
+        } finally {
+          setConfirmBusy(false)
+          setConfirmState(null)
+        }
+      },
+    })
   }
 
   const resetDebtForm = () => {
@@ -227,9 +243,10 @@ function FinancialIntelligence({
   }
 
   const handleRecordDebtPayment = async (debt) => {
+    setActionError('')
     const amount = Number(paymentAmount)
     if (!Number.isFinite(amount) || amount <= 0) {
-      alert('Enter a valid positive payment amount.')
+      setActionError('Enter a valid positive payment amount.')
       return
     }
     try {
@@ -242,19 +259,31 @@ function FinancialIntelligence({
       setPaymentAmount('')
       if (onRefreshAll) await onRefreshAll()
     } catch (error) {
-      alert(error.message || 'Failed to record payment.')
+      setActionError(error.message || 'Failed to record payment.')
     }
   }
 
-  const handleDeleteDebt = async (debt) => {
-    if (!window.confirm(`Delete debt account "${debt.name}"?`)) return
-    try {
-      await deleteDebtAccount(debt._id)
-      setNotice(`"${debt.name}" deleted.`)
-      if (onRefreshAll) await onRefreshAll()
-    } catch (error) {
-      alert(error.message || 'Failed to delete debt account.')
-    }
+  const handleDeleteDebt = (debt) => {
+    setActionError('')
+    setConfirmState({
+      title: `Delete debt account "${debt.name}"?`,
+      message:
+        'This permanently deletes this debt account from your debt payoff tracker. Past recorded expense transactions remain untouched.',
+      confirmLabel: 'Delete Debt Account',
+      onConfirm: async () => {
+        try {
+          setConfirmBusy(true)
+          await deleteDebtAccount(debt._id)
+          setNotice(`"${debt.name}" deleted.`)
+          if (onRefreshAll) await onRefreshAll()
+        } catch (error) {
+          setActionError(error.message || 'Failed to delete debt account.')
+        } finally {
+          setConfirmBusy(false)
+          setConfirmState(null)
+        }
+      },
+    })
   }
 
   return (
@@ -288,8 +317,14 @@ function FinancialIntelligence({
           </div>
         </div>
 
+        {actionError && (
+          <p className="form-error" role="alert" style={{ marginBottom: '14px' }}>
+            {actionError}
+          </p>
+        )}
+
         {notice && (
-          <div className="recurring-notice">
+          <div className="recurring-notice" role="status">
             <span>{notice}</span>
             <button type="button" className="text-button" onClick={() => setNotice('')}>
               Dismiss
@@ -969,6 +1004,17 @@ function FinancialIntelligence({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title || 'Confirm Action'}
+        message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        danger
+        busy={confirmBusy}
+        onConfirm={() => confirmState?.onConfirm && confirmState.onConfirm()}
+        onCancel={() => !confirmBusy && setConfirmState(null)}
+      />
     </section>
   )
 }
