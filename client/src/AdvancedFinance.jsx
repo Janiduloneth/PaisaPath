@@ -30,6 +30,7 @@ function AdvancedFinance({
   portfolioData = null,
   goals = [],
   loading = false,
+  loadError = '',
   onRefreshAll,
 }) {
   const [tab, setTab] = useState('accounts')
@@ -374,6 +375,21 @@ function AdvancedFinance({
             ))}
           </div>
         </div>
+
+        {loadError && (
+          <div className="budget-load-error" role="alert">
+            <p className="form-error">{loadError}</p>
+            {onRefreshAll && (
+              <button
+                type="button"
+                className="notification-action-btn"
+                onClick={onRefreshAll}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
 
         {actionError && (
           <p className="form-error" role="alert" style={{ marginBottom: '14px' }}>

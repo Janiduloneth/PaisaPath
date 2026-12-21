@@ -35,6 +35,7 @@ function FinancialIntelligence({
   netWorthData = null,
   debtData = null,
   loading = false,
+  loadError = '',
   onRefreshAll,
 }) {
   const [section, setSection] = useState('overview')
@@ -317,6 +318,21 @@ function FinancialIntelligence({
           </div>
         </div>
 
+        {loadError && (
+          <div className="budget-load-error" role="alert">
+            <p className="form-error">{loadError}</p>
+            {onRefreshAll && (
+              <button
+                type="button"
+                className="notification-action-btn"
+                onClick={onRefreshAll}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
         {actionError && (
           <p className="form-error" role="alert" style={{ marginBottom: '14px' }}>
             {actionError}
@@ -495,7 +511,7 @@ function FinancialIntelligence({
                           <div className="budget-metric">
                             <span>Change</span>
                             <strong>
-                              {cat.delta >= 0 ? '+' : ''}Rs. {formatAmount(cat.delta)}
+                              {cat.delta < 0 ? '-' : cat.delta > 0 ? '+' : ''}Rs. {formatAmount(Math.abs(cat.delta))}
                             </strong>
                           </div>
                         </div>

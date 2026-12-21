@@ -98,6 +98,9 @@ function App() {
     setNotificationsLoadError('')
     setRecurringLoadError('')
     setBillsLoadError('')
+    setFinancialIntelLoadError('')
+    setAiLoadError('')
+    setAdvancedLoadError('')
     setCurrentUser(getCurrentUser())
   }
 
@@ -138,6 +141,9 @@ function App() {
     setNotificationsLoadError('')
     setRecurringLoadError('')
     setBillsLoadError('')
+    setFinancialIntelLoadError('')
+    setAiLoadError('')
+    setAdvancedLoadError('')
     setShowProfileMenu(false)
     setShowForm(false)
     setEditingId(null)
@@ -291,6 +297,9 @@ function App() {
   const [financialIntelLoading, setFinancialIntelLoading] = useState(() =>
     Boolean(getToken() && getCurrentUser())
   )
+  const [financialIntelLoadError, setFinancialIntelLoadError] = useState('')
+  const [aiLoadError, setAiLoadError] = useState('')
+  const [advancedLoadError, setAdvancedLoadError] = useState('')
 
   // Phase 5: PaisaPath AI State
   const [aiInsights, setAiInsights] = useState(null)
@@ -627,6 +636,7 @@ useEffect(() => {
 
   const refreshFinancialIntelligence = async () => {
     if (!getToken()) return
+    setFinancialIntelLoadError('')
 
     try {
       const [fiData, nwRes, debtRes, txData] = await Promise.all([
@@ -641,6 +651,9 @@ useEffect(() => {
       setTransactions(txData)
     } catch (error) {
       console.error('Refresh Financial Intelligence Error:', error)
+      setFinancialIntelLoadError(
+        error.message || 'Failed to load financial intelligence data.'
+      )
     }
 
     await refreshBudgetAlerts()
@@ -895,6 +908,7 @@ useEffect(() => {
 
     const loadPhase4 = async () => {
       setFinancialIntelLoading(true)
+      setFinancialIntelLoadError('')
 
       try {
         const [fiRes, nwRes, debtRes] = await Promise.all([
@@ -910,6 +924,11 @@ useEffect(() => {
         }
       } catch (error) {
         console.error('Load Financial Intelligence Error:', error)
+        if (isActive) {
+          setFinancialIntelLoadError(
+            error.message || 'Failed to load financial intelligence data.'
+          )
+        }
       } finally {
         if (isActive) {
           setFinancialIntelLoading(false)
@@ -926,11 +945,13 @@ useEffect(() => {
 
   const refreshAiInsights = async () => {
     if (!getToken()) return
+    setAiLoadError('')
     try {
       const data = await getAiInsights()
       setAiInsights(data)
     } catch (error) {
       console.error('Refresh AI Insights Error:', error)
+      setAiLoadError(error.message || 'Failed to load AI insights.')
     }
   }
 
@@ -944,11 +965,15 @@ useEffect(() => {
 
     const loadAi = async () => {
       setAiLoading(true)
+      setAiLoadError('')
       try {
         const data = await getAiInsights()
         if (isActive) setAiInsights(data)
       } catch (error) {
         console.error('Load AI Insights Error:', error)
+        if (isActive) {
+          setAiLoadError(error.message || 'Failed to load AI insights.')
+        }
       } finally {
         if (isActive) setAiLoading(false)
       }
@@ -987,6 +1012,7 @@ useEffect(() => {
 
   const refreshAdvancedFinance = async () => {
     if (!getToken()) return
+    setAdvancedLoadError('')
     try {
       const [accRes, portRes] = await Promise.all([
         getAccounts(),
@@ -996,6 +1022,7 @@ useEffect(() => {
       setPortfolioData(portRes)
     } catch (error) {
       console.error('Refresh Advanced Finance Error:', error)
+      setAdvancedLoadError(error.message || 'Failed to load accounts and portfolio.')
     }
   }
 
@@ -1009,6 +1036,7 @@ useEffect(() => {
 
     const loadPhase7 = async () => {
       setAdvancedLoading(true)
+      setAdvancedLoadError('')
       try {
         const [accRes, portRes] = await Promise.all([
           getAccounts(),
@@ -1020,6 +1048,11 @@ useEffect(() => {
         }
       } catch (error) {
         console.error('Load Advanced Finance Error:', error)
+        if (isActive) {
+          setAdvancedLoadError(
+            error.message || 'Failed to load accounts and portfolio.'
+          )
+        }
       } finally {
         if (isActive) setAdvancedLoading(false)
       }
@@ -2579,6 +2612,7 @@ useEffect(() => {
     netWorthData={netWorthData}
     debtData={debtData}
     loading={financialIntelLoading}
+    loadError={financialIntelLoadError}
     onRefreshAll={refreshFinancialIntelligence}
   />
 )}
@@ -2589,6 +2623,7 @@ useEffect(() => {
     portfolioData={portfolioData}
     goals={savingsGoals}
     loading={advancedLoading}
+    loadError={advancedLoadError}
     onRefreshAll={refreshAdvancedFinance}
   />
 )}
@@ -2597,6 +2632,7 @@ useEffect(() => {
   <PaisaPathAI
     insights={aiInsights}
     loading={aiLoading}
+    loadError={aiLoadError}
     onRefreshInsights={refreshAiInsights}
   />
 )}

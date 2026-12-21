@@ -154,7 +154,7 @@ export const passwordChangeRateLimiter = createRateLimiter({
 
 export const apiRateLimiter = createRateLimiter({
   windowMs: DEFAULT_WINDOW_MS,
-  maxRequests: 300,
+  maxRequests: 600,
   windowEnvVar: 'API_RATE_LIMIT_WINDOW_MS',
   maxEnvVar: 'API_RATE_LIMIT_MAX',
   keyPrefix: 'api-global',
