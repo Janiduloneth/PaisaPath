@@ -1199,6 +1199,335 @@ describe('Phase 2A/2C/2D Real MongoDB Replica-Set ACID Transactions & Financial 
     const recurringPlanStr = JSON.stringify(recurringExplain.queryPlanner?.winningPlan || {});
     assert.match(recurringPlanStr, /IXSCAN/);
   });
+
+  it('8. Stage 3B-3: verifies 48-index catalog sync and sort-free IXSCAN explain("executionStats") plans', async () => {
+    // Verify exact total index count across all 15 collections (15 _id_ + 33 secondary = 48)
+    let totalIndexes = 0;
+    for (const model of ALL_MODELS) {
+      const idxs = await model.collection.indexes();
+      totalIndexes += idxs.length;
+    }
+    assert.equal(totalIndexes, 48, `Expected 48 total indexes across 15 models, got ${totalIndexes}`);
+
+    // Seed isolated Stage 3B-3 user + noise tenant for realistic query selectivity
+    const idxUser = await User.create({
+      name: 'Index Audit User',
+      email: `stage3b3.idx.${Date.now()}@example.com`,
+      password: 'HashedPassword123!',
+    });
+    const noiseUser = await User.create({
+      name: 'Index Noise User',
+      email: `stage3b3.noise.${Date.now()}@example.com`,
+      password: 'HashedPassword123!',
+    });
+
+    const uId = idxUser._id;
+    const nId = noiseUser._id;
+
+    // Seed enough documents across both tenants to verify bounded keysExamined and sort elimination
+    const now = Date.now();
+    await Transaction.insertMany([
+      ...Array.from({ length: 40 }, (_, i) => ({
+        user: uId,
+        name: `Tx ${i}`,
+        amount: 500 + i,
+        category: 'Food',
+        type: i % 2 === 0 ? 'expense' : 'income',
+        date: new Date(now - i * 86_400_000),
+      })),
+      ...Array.from({ length: 20 }, (_, i) => ({
+        user: nId,
+        name: `Noise Tx ${i}`,
+        amount: 300,
+        category: 'Food',
+        type: 'expense',
+        date: new Date(now - i * 86_400_000),
+      })),
+    ]);
+
+    const [acc1, acc2] = await Account.insertMany([
+      { user: uId, name: 'Checking', accountType: 'bank', currency: 'LKR', balance: 50000 },
+      { user: uId, name: 'Wallet', accountType: 'cash', currency: 'LKR', balance: 10000 },
+      { user: nId, name: 'Noise Bank', accountType: 'bank', currency: 'LKR', balance: 20000 },
+    ]);
+
+    await AccountTransfer.insertMany(
+      Array.from({ length: 30 }, (_, i) => ({
+        user: uId,
+        fromAccount: acc1._id,
+        toAccount: acc2._id,
+        amount: 250 + i,
+        fromCurrency: 'LKR',
+        convertedAmount: 250 + i,
+        toCurrency: 'LKR',
+        exchangeRate: 1,
+        transferDate: `2026-11-${String((i % 28) + 1).padStart(2, '0')}`,
+      }))
+    );
+
+    const recRule = await RecurringTransaction.create({
+      user: uId,
+      name: 'Internet Rule',
+      amount: 3000,
+      category: 'Utilities',
+      type: 'expense',
+      frequency: 'monthly',
+      startDate: '2026-01-01',
+      nextRunDate: '2026-12-01',
+      status: 'active',
+    });
+
+    await BillSubscription.insertMany([
+      {
+        user: uId,
+        name: 'Fiber Bill',
+        kind: 'bill',
+        amount: 3000,
+        category: 'Utilities',
+        billingFrequency: 'monthly',
+        dueDate: '2026-12-10',
+        anchorStartDate: '2026-01-10',
+        recurringRule: recRule._id,
+      },
+      {
+        user: uId,
+        name: 'Music Sub',
+        kind: 'subscription',
+        amount: 1200,
+        category: 'Entertainment',
+        billingFrequency: 'monthly',
+        dueDate: '2026-12-15',
+        anchorStartDate: '2026-01-15',
+      },
+    ]);
+
+    await DebtAccount.insertMany([
+      {
+        user: uId,
+        name: 'Card A',
+        debtType: 'credit_card',
+        principalBalance: 25000,
+        interestRate: 24,
+        minimumPayment: 2000,
+        status: 'active',
+      },
+      {
+        user: uId,
+        name: 'Loan B',
+        debtType: 'personal_loan',
+        principalBalance: 0,
+        interestRate: 12,
+        minimumPayment: 0,
+        status: 'paid_off',
+      },
+    ]);
+
+    const goal = await SavingsGoal.create({
+      user: uId,
+      name: 'Emergency',
+      targetAmount: 100000,
+      savedAmount: 25000,
+    });
+
+    await SavingsPlan.create({
+      user: uId,
+      goal: goal._id,
+      name: 'Monthly Emergency Plan',
+      contributionAmount: 5000,
+      frequency: 'monthly',
+      startDate: '2026-01-01',
+      nextContributionDate: '2026-12-01',
+      status: 'active',
+    });
+
+    await InvestmentHolding.create({
+      user: uId,
+      name: 'Index ETF',
+      assetClass: 'etf',
+      quantity: 10,
+      averageCost: 1000,
+      currentPrice: 1150,
+      currency: 'LKR',
+    });
+
+    await NetWorthItem.create({
+      user: uId,
+      name: 'Home Equity',
+      itemType: 'asset',
+      category: 'Property',
+      value: 500000,
+      valuationType: 'estimate',
+      lastValuedDate: '2026-12-01',
+    });
+
+    await NetWorthSnapshot.insertMany(
+      Array.from({ length: 10 }, (_, i) => ({
+        user: uId,
+        snapshotDate: `2026-12-${String(i + 1).padStart(2, '0')}`,
+        totalAssets: 500000 + i * 1000,
+        totalLiabilities: 25000,
+        netWorth: 475000 + i * 1000,
+      }))
+    );
+
+    const budget = await Budget.create({
+      user: uId,
+      period: 'monthly',
+      scope: 'overall',
+      category: '',
+      categoryKey: 'overall',
+      amount: 50000,
+    });
+
+    await Notification.insertMany([
+      {
+        user: uId,
+        type: 'budget_alert',
+        budget: budget._id,
+        periodKey: '2026-12',
+        thresholdKey: '50',
+        thresholdPercent: 50,
+        severity: 'info',
+        title: '50% reached',
+        message: 'Halfway through monthly budget',
+        budgetAmount: 50000,
+        spentAmount: 25000,
+        remainingAmount: 25000,
+        percentageUsed: 50,
+      },
+      {
+        user: uId,
+        type: 'bill_reminder',
+        reminderKey: 'bill:fiber:2026-12-10',
+        periodKey: '2026-12',
+        thresholdKey: '50',
+        thresholdPercent: 50,
+        severity: 'reminder',
+        title: 'Fiber bill due soon',
+        message: 'Due on 2026-12-10',
+        budgetAmount: 3000,
+        spentAmount: 0,
+        remainingAmount: 3000,
+        percentageUsed: 0,
+      },
+    ]);
+
+    const collectStagesAndIndexes = (planNode) => {
+      const stages = [];
+      const indexes = [];
+      const walk = (n) => {
+        if (!n || typeof n !== 'object') return;
+        if (n.stage) stages.push(n.stage);
+        if (n.indexName) indexes.push(n.indexName);
+        if (n.inputStage) walk(n.inputStage);
+        if (Array.isArray(n.inputStages)) n.inputStages.forEach(walk);
+      };
+      walk(planNode);
+      return { stages, indexes };
+    };
+
+    const assertSortFreeIxscan = async (label, queryPromise, expectedIndex, maxKeys = null) => {
+      const exp = await queryPromise.explain('executionStats');
+      const { stages, indexes } = collectStagesAndIndexes(exp.queryPlanner?.winningPlan);
+      assert.ok(!stages.includes('COLLSCAN'), `${label} unexpectedly used COLLSCAN`);
+      assert.ok(!stages.includes('SORT'), `${label} unexpectedly required in-memory SORT: ${stages.join(' -> ')}`);
+      assert.ok(stages.includes('IXSCAN'), `${label} did not use IXSCAN: ${stages.join(' -> ')}`);
+      assert.ok(
+        indexes.includes(expectedIndex),
+        `${label} expected index ${expectedIndex}, got [${indexes.join(', ')}]`
+      );
+      if (maxKeys !== null) {
+        assert.ok(
+          exp.executionStats.totalKeysExamined <= maxKeys,
+          `${label} examined ${exp.executionStats.totalKeysExamined} keys (expected <= ${maxKeys})`
+        );
+      }
+    };
+
+    // Bounded paginated transactions must stop at limit (10) with zero SORT
+    await assertSortFreeIxscan(
+      'Transaction paginated',
+      Transaction.find({ user: uId }).sort({ date: -1, createdAt: -1 }).skip(0).limit(10),
+      'user_1_date_-1_createdAt_-1',
+      10
+    );
+
+    // Bounded top-10 transfers must stop at limit (10) with zero SORT
+    await assertSortFreeIxscan(
+      'AccountTransfer top-10',
+      AccountTransfer.find({ user: uId }).sort({ transferDate: -1, createdAt: -1 }).limit(10),
+      'user_1_transferDate_-1_createdAt_-1',
+      10
+    );
+
+    // Notification sync & standalone type-filtered sync
+    await assertSortFreeIxscan(
+      'Notification sync all',
+      Notification.find({ user: uId }).sort({ createdAt: -1 }),
+      'user_1_createdAt_-1'
+    );
+    await assertSortFreeIxscan(
+      'Notification standalone type filter',
+      Notification.find({ user: uId, type: 'budget_alert' }),
+      'user_1_type_1',
+      1
+    );
+
+    // Bills default, kind-filtered, and recurringRule unlink
+    await assertSortFreeIxscan(
+      'BillSubscription default sort',
+      BillSubscription.find({ user: uId }).sort({ dueDate: 1, createdAt: -1 }),
+      'user_1_dueDate_1_createdAt_-1'
+    );
+    await assertSortFreeIxscan(
+      'BillSubscription kind sort',
+      BillSubscription.find({ user: uId, kind: 'bill' }).sort({ dueDate: 1, createdAt: -1 }),
+      'user_1_kind_1_dueDate_1_createdAt_-1'
+    );
+    await assertSortFreeIxscan(
+      'BillSubscription recurringRule unlink',
+      BillSubscription.find({ user: uId, recurringRule: recRule._id }),
+      'user_1_recurringRule_1',
+      1
+    );
+
+    // Debt accounts, Accounts, Investments, NetWorthItems, Recurring, SavingsPlans, NetWorthSnapshots
+    await assertSortFreeIxscan(
+      'DebtAccount list sort',
+      DebtAccount.find({ user: uId }).sort({ status: 1, interestRate: -1 }),
+      'user_1_status_1_interestRate_-1'
+    );
+    await assertSortFreeIxscan(
+      'Account list sort',
+      Account.find({ user: uId }).sort({ createdAt: -1 }),
+      'user_1_createdAt_-1'
+    );
+    await assertSortFreeIxscan(
+      'InvestmentHolding list sort',
+      InvestmentHolding.find({ user: uId }).sort({ createdAt: -1 }),
+      'user_1_createdAt_-1'
+    );
+    await assertSortFreeIxscan(
+      'NetWorthItem list sort',
+      NetWorthItem.find({ user: uId }).sort({ createdAt: -1 }),
+      'user_1_createdAt_-1'
+    );
+    await assertSortFreeIxscan(
+      'RecurringTransaction list sort',
+      RecurringTransaction.find({ user: uId }).sort({ createdAt: -1 }),
+      'user_1_createdAt_-1'
+    );
+    await assertSortFreeIxscan(
+      'SavingsPlan list sort',
+      SavingsPlan.find({ user: uId }).sort({ createdAt: -1 }),
+      'user_1_createdAt_-1'
+    );
+    await assertSortFreeIxscan(
+      'NetWorthSnapshot bounded backward scan',
+      NetWorthSnapshot.find({ user: uId }).sort({ snapshotDate: -1 }).limit(365),
+      'user_1_snapshotDate_1'
+    );
+  });
 });
 
 describe('Phase 2A Standalone MongoDB Compatibility Policy (Isolated Standalone mongod)', () => {

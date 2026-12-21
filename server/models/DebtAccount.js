@@ -6,7 +6,6 @@ const debtAccountSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
 
     name: {
@@ -86,7 +85,7 @@ const debtAccountSchema = new mongoose.Schema(
   }
 );
 
-debtAccountSchema.index({ user: 1, status: 1 });
+debtAccountSchema.index({ user: 1, status: 1, interestRate: -1 });
 
 const DebtAccount = mongoose.model('DebtAccount', debtAccountSchema);
 

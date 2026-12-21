@@ -7,7 +7,6 @@ const accountTransferSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
 
     fromAccount: {
@@ -84,7 +83,7 @@ const accountTransferSchema = new mongoose.Schema(
   }
 );
 
-accountTransferSchema.index({ user: 1, transferDate: -1 });
+accountTransferSchema.index({ user: 1, transferDate: -1, createdAt: -1 });
 accountTransferSchema.index({ user: 1, fromAccount: 1 });
 accountTransferSchema.index({ user: 1, toAccount: 1 });
 accountTransferSchema.index(

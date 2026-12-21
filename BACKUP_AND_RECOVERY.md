@@ -8,25 +8,31 @@ This runbook documents MongoDB Atlas data integrity controls, backup policies, r
 
 ## 1. Schema Integrity & Indexing Architecture
 
-All PaisaPath collections enforce per-user ownership (`user: ObjectId`, required & indexed) and MongoDB-compatible unique/compound indexes:
+All PaisaPath collections enforce per-user ownership (`user: ObjectId`, required and covered as the leading key on every query index) and MongoDB-compatible unique/compound indexes (**48 total indexes across 15 collections**: `15` `_id_` + `33` secondary indexes). See [INDEX_MIGRATION_GUIDE.md](INDEX_MIGRATION_GUIDE.md) for the complete index catalog, zero-downtime Atlas rollout order, and rollback commands.
 
-| Collection | Key Indexes | Integrity Purpose |
+| Collection | Secondary Indexes | Integrity & Query Purpose |
 | --- | --- | --- |
 | `users` | `{ email: 1 }` (unique) | Prevents duplicate user accounts; supports `tokenVersion` revocation |
-| `transactions` | `{ user: 1, date: -1 }`, `{ user: 1, type: 1, date: -1 }`, `{ user: 1, account: 1 }`, unique partial `{ user, recurringRule, occurrenceKey }` (`recurringRule: { $type: 'objectId' }`), unique partial `{ user, billSubscription, billPaymentKey }` (`billSubscription: { $type: 'objectId' }`, `billPaymentKey: { $type: 'string', $gt: '' }`) | Fast user dashboards/budgets/reports + DB-level idempotency for recurring transactions and bill payments |
-| `budgets` | Unique `{ user, period, categoryKey }` | Prevents duplicate budgets for the same user, period, and category (case-insensitive) |
-| `notifications` | Unique partial `{ user, budget, periodKey, thresholdKey }` (`budget: { $type: 'objectId' }`), unique partial `{ user, goal, thresholdKey }` (`goal: { $type: 'objectId' }`), unique partial `{ user, reminderKey }` | Prevents duplicate budget alerts, goal milestones, and bill/goal reminders |
-| `savingsgoals` | `{ user: 1, createdAt: -1 }` | Fast user goal loading; linked plans cancelled on goal deletion |
-| `savingsplans` | `{ user: 1, status: 1, nextContributionDate: 1 }`, `{ user: 1, goal: 1 }` | Fast due-plan queries & goal-delete cascade |
-| `accounttransfers` | `{ user: 1, transferDate: -1 }`, `{ user: 1, fromAccount: 1 }`, `{ user: 1, toAccount: 1 }`, unique partial `{ user, idempotencyKey }` (`idempotencyKey: { $type: 'string', $gt: '' }`) | Transfer ledger isolated from income/expense totals to prevent double-counting + DB-level duplicate transfer prevention |
-| `networthsnapshots` | Unique `{ user: 1, snapshotDate: 1 }` | One daily snapshot per user (`Asia/Colombo` date key) |
+| `transactions` | `{ user: 1, date: -1, createdAt: -1 }`, `{ user: 1, type: 1, date: -1 }`, `{ user: 1, account: 1 }`, plus 4 unique partial idempotency indexes (`recurringRule+occurrenceKey`, `billSubscription+billPaymentKey`, `debtAccount+debtPaymentKey`, `savingsPlan+savingsContributionKey`) | Sort-free paginated dashboards/budgets/reports (`O(limit)`) + DB-level idempotency for recurring transactions, bill payments, debt payments, and savings plan contributions |
+| `budgets` | Unique `{ user: 1, period: 1, categoryKey: 1 }` | Prevents duplicate budgets for the same user, period, and category (case-insensitive) |
+| `notifications` | `{ user: 1, isDismissed: 1, createdAt: -1 }`, `{ user: 1, createdAt: -1 }`, `{ user: 1, type: 1 }`, plus 3 unique partial deduplication indexes (`budget+periodKey+thresholdKey`, `goal+thresholdKey`, `reminderKey`) | Sort-free notification sync & active reads, type-selective refreshes, and DB-level alert/milestone/reminder deduplication |
+| `savingsgoals` | `{ user: 1, createdAt: -1 }` | Sort-free user goal loading; linked plans cancelled on goal deletion |
+| `savingsplans` | `{ user: 1, createdAt: -1 }`, `{ user: 1, goal: 1 }` | Sort-free plan listing & goal-delete cascade |
+| `recurringtransactions` | `{ user: 1, status: 1, nextRunDate: 1 }`, `{ user: 1, createdAt: -1 }` | Due-rule `$or` execution & sort-free rule listing |
+| `billsubscriptions` | `{ user: 1, dueDate: 1, createdAt: -1 }`, `{ user: 1, kind: 1, dueDate: 1, createdAt: -1 }`, `{ user: 1, recurringRule: 1 }` | Sort-free bills/subscriptions listing & recurring-rule unlink updates |
+| `accounts` | `{ user: 1, createdAt: -1 }` | Sort-free multi-account listing |
+| `accounttransfers` | `{ user: 1, transferDate: -1, createdAt: -1 }`, `{ user: 1, fromAccount: 1 }`, `{ user: 1, toAccount: 1 }`, unique partial `{ user: 1, idempotencyKey: 1 }` (`idempotencyKey: { $type: 'string', $gt: '' }`) | Sort-free bounded top-20 transfer history, `deleteAccount` safeguard, and DB-level duplicate transfer prevention |
+| `debtaccounts` | `{ user: 1, status: 1, interestRate: -1 }` | Sort-free debt payoff listing & active debt prefix for net worth |
+| `investmentholdings` | `{ user: 1, createdAt: -1 }` | Sort-free portfolio listing |
+| `networthitems` | `{ user: 1, createdAt: -1 }` | Sort-free net worth asset/liability listing |
+| `networthsnapshots` | Unique `{ user: 1, snapshotDate: 1 }` | One daily snapshot per user (`Asia/Colombo` date key) + backward B-tree scan for bounded history |
 | `userpreferences` | Unique `{ user: 1 }` | Per-user notification, dashboard, and currency preferences |
 
 ---
 
 ## 2. Connection Reliability & Graceful Shutdown
 
-- **Startup retries (`server/config/db.js`):** Retries transient MongoDB Atlas connection failures up to `MONGO_CONNECT_RETRIES` times (default `3`, exponential backoff `2s → 4s`) with `serverSelectionTimeoutMS: 10000`, `socketTimeoutMS: 45000`, and `maxPoolSize: 10`.
+- **Startup retries & pool hardening (`server/config/db.js`):** Retries transient MongoDB Atlas connection failures up to `MONGO_CONNECT_RETRIES` times (default `3`, exponential backoff `2s → 4s`) with bounded environment-configurable pool/timeout settings (`maxPoolSize: 25` [5–100], `minPoolSize: 2` in production, `maxIdleTimeMS: 60000`, `connectTimeoutMS: 10000`, `serverSelectionTimeoutMS: 10000`, `socketTimeoutMS: 45000`, `retryWrites: true`, `retryReads: true`, and `autoIndex: false` in production).
 - **Runtime monitoring:** Logs sanitized `error`, `disconnected`, and `reconnected` connection events; `GET /api/health/ready` automatically switches to HTTP `503` whenever `mongoose.connection.readyState !== 1`.
 - **Graceful shutdown (`server/server.js`):** Handles `SIGINT`/`SIGTERM` by stopping new HTTP connections (`httpServer.close`), closing the Mongoose pool cleanly, and enforcing a 10-second failsafe exit timeout.
 - **Health readiness (`GET /api/health`, `GET /api/health/ready`):** Reports non-sensitive `database` connection state and `transactionsSupported` boolean derived from live MongoDB topology inspection (never exposing URIs, hostnames, or credentials).
@@ -109,4 +115,4 @@ rm -f "$ARCHIVE"
 1. **Expand-then-contract only:** Always add new optional fields with backward-compatible defaults (`default: null` / `default: 0`) so older documents remain valid without downtime.
 2. **Backup before any schema backfill:** Take a fresh snapshot before running any one-off migration script.
 3. **Idempotent migrations:** Scripts must be safe to re-run without duplicating or overwriting user-edited values.
-4. **Index builds:** Create new indexes via `syncIndexes()` or Atlas Rolling Index Builds during low-traffic windows; inspect `partialFilterExpression` syntax (`$type`, never `$ne: null`).
+4. **Index builds & migrations:** Because `autoIndex` is disabled in production (`NODE_ENV=production`), follow [INDEX_MIGRATION_GUIDE.md](INDEX_MIGRATION_GUIDE.md) strictly: create new indexes first via `mongosh` or Atlas Rolling Index Builds during low-traffic windows, verify `explain("executionStats")`, deploy application code, and drop superseded indexes only after verification. Always inspect `partialFilterExpression` syntax (`$type` or BSON range operators like `$gt: ''`, never `$ne: null`).

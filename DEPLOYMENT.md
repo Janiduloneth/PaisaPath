@@ -86,7 +86,7 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
   - `GET /api/health/ready` — Readiness probe (`200` when MongoDB `readyState === 1`, `503` otherwise). Configure load balancers and uptime monitors on `/api/health/ready`.
 - **Graceful Shutdown & DB Error Handling (`server/server.js`, `server/config/db.js`, `server/middleware/errorMiddleware.js`):**
   - Handles `SIGINT`/`SIGTERM` by closing the HTTP server and MongoDB connection cleanly (10s failsafe timeout).
-  - Explicit MongoDB timeouts (`serverSelectionTimeoutMS: 10000`, `socketTimeoutMS: 45000`, `maxPoolSize: 10`) and runtime `error`/`disconnected` listeners.
+  - Explicit bounded MongoDB connection pool and timeout settings (`maxPoolSize: 25` configurable via `MONGO_MAX_POOL_SIZE` [5–100], `minPoolSize: 2` in production, `maxIdleTimeMS: 60000`, `connectTimeoutMS: 10000`, `serverSelectionTimeoutMS: 10000`, `socketTimeoutMS: 45000`, `retryWrites: true`, `retryReads: true`, `autoIndex: false` in production) and runtime `error`/`disconnected`/`reconnected` listeners.
   - All logged MongoDB errors pass through `sanitizeMongoMessage` to redact embedded credentials.
   - Centralized JSON error handler covers `404`, `400` malformed JSON, `403` CORS, `413` payloads > `100kb`, and `500` generic messages (never leaks stack traces or DB internals).
 
@@ -103,6 +103,9 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
    - **Dedicated Clusters (M10+):** Enable automated MongoDB Atlas Cloud Backups (daily snapshots + Point-in-Time Recovery / Continuous Cloud Backup).
    - **Shared M0 / Flex Clusters:** Automated Cloud Backups / PITR are limited or unavailable on M0 Free; if launching temporarily on M0/Flex, run scheduled encrypted `mongodump` backups to private encrypted object storage (and upgrade to M10+ before onboarding real customer financial data).
    - Perform quarterly restore drills into an isolated staging database before declaring backups reliable.
+4. **Production Index Management (`autoIndex: false`):**
+   - Production disables Mongoose `autoIndex` at startup to prevent unexpected index build locks on Atlas.
+   - Before or during schema-index releases, follow the exact create-first → verify → drop-superseded rollout and rollback commands in [INDEX_MIGRATION_GUIDE.md](INDEX_MIGRATION_GUIDE.md).
 
 ---
 

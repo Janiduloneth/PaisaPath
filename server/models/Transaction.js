@@ -123,8 +123,8 @@ const transactionSchema = new mongoose.Schema(
   }
 );
 
-// Query optimization indexes for per-user dashboards, budgets, and reports
-transactionSchema.index({ user: 1, date: -1 });
+// Query optimization indexes for per-user dashboards, paginated lists, budgets, and reports
+transactionSchema.index({ user: 1, date: -1, createdAt: -1 });
 transactionSchema.index({ user: 1, type: 1, date: -1 });
 transactionSchema.index({ user: 1, account: 1 });
 

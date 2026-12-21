@@ -6,7 +6,6 @@ const recurringTransactionSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
 
     name: {
@@ -86,6 +85,7 @@ const recurringTransactionSchema = new mongoose.Schema(
 );
 
 recurringTransactionSchema.index({ user: 1, status: 1, nextRunDate: 1 });
+recurringTransactionSchema.index({ user: 1, createdAt: -1 });
 
 const RecurringTransaction = mongoose.model(
   'RecurringTransaction',

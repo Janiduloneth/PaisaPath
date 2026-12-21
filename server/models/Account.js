@@ -6,7 +6,6 @@ const accountSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
 
     name: {
@@ -53,7 +52,7 @@ const accountSchema = new mongoose.Schema(
   }
 );
 
-accountSchema.index({ user: 1, accountType: 1 });
+accountSchema.index({ user: 1, createdAt: -1 });
 
 const Account = mongoose.model('Account', accountSchema);
 

@@ -6,7 +6,6 @@ const billSubscriptionSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
 
     name: {
@@ -102,8 +101,9 @@ const billSubscriptionSchema = new mongoose.Schema(
   }
 );
 
-billSubscriptionSchema.index({ user: 1, kind: 1, dueDate: 1 });
-billSubscriptionSchema.index({ user: 1, status: 1, dueDate: 1 });
+billSubscriptionSchema.index({ user: 1, dueDate: 1, createdAt: -1 });
+billSubscriptionSchema.index({ user: 1, kind: 1, dueDate: 1, createdAt: -1 });
+billSubscriptionSchema.index({ user: 1, recurringRule: 1 });
 
 const BillSubscription = mongoose.model(
   'BillSubscription',

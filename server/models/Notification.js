@@ -21,7 +21,6 @@ const notificationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
 
     type: {
@@ -35,21 +34,18 @@ const notificationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Budget',
       default: null,
-      index: true,
     },
 
     goal: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'SavingsGoal',
       default: null,
-      index: true,
     },
 
     bill: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'BillSubscription',
       default: null,
-      index: true,
     },
 
     reminderKey: {
@@ -206,6 +202,8 @@ notificationSchema.index(
 );
 
 notificationSchema.index({ user: 1, isDismissed: 1, createdAt: -1 });
+notificationSchema.index({ user: 1, createdAt: -1 });
+notificationSchema.index({ user: 1, type: 1 });
 
 const Notification = mongoose.model('Notification', notificationSchema);
 

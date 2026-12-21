@@ -7,7 +7,6 @@ const investmentHoldingSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
 
     name: {
@@ -83,7 +82,7 @@ const investmentHoldingSchema = new mongoose.Schema(
   }
 );
 
-investmentHoldingSchema.index({ user: 1, assetClass: 1 });
+investmentHoldingSchema.index({ user: 1, createdAt: -1 });
 
 const InvestmentHolding = mongoose.model(
   'InvestmentHolding',

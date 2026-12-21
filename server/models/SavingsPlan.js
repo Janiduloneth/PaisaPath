@@ -8,14 +8,12 @@ const savingsPlanSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
 
     goal: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'SavingsGoal',
       required: true,
-      index: true,
     },
 
     name: {
@@ -83,7 +81,7 @@ const savingsPlanSchema = new mongoose.Schema(
   }
 );
 
-savingsPlanSchema.index({ user: 1, status: 1, nextContributionDate: 1 });
+savingsPlanSchema.index({ user: 1, createdAt: -1 });
 savingsPlanSchema.index({ user: 1, goal: 1 });
 
 const SavingsPlan = mongoose.model('SavingsPlan', savingsPlanSchema);

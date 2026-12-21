@@ -6,7 +6,6 @@ const netWorthItemSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
 
     name: {
@@ -58,7 +57,7 @@ const netWorthItemSchema = new mongoose.Schema(
   }
 );
 
-netWorthItemSchema.index({ user: 1, itemType: 1 });
+netWorthItemSchema.index({ user: 1, createdAt: -1 });
 
 const NetWorthItem = mongoose.model('NetWorthItem', netWorthItemSchema);
 
