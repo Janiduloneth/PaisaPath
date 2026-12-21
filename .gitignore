@@ -6,6 +6,20 @@ node_modules/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+
+# Temporary and backup files
+*.tmp
+*.bak
+*.archive
+*.archive.gz
+*.bson
+*.enc
+*.gpg
+dump/
+backups/
 
 # Build output
 dist/
