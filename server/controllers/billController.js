@@ -13,6 +13,7 @@ import {
 } from '../utils/recurringDateUtils.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
 import { sanitizeMongoMessage } from '../config/db.js';
+import { execLean } from '../utils/queryHelpers.js';
 import {
   HttpAbortError,
   TransactionNotSupportedError,
@@ -472,10 +473,12 @@ export const getBills = async (req, res) => {
       statusFilter = normalizedStatus;
     }
 
-    const docs = await BillSubscription.find(query).sort({
-      dueDate: 1,
-      createdAt: -1,
-    });
+    const docs = await execLean(
+      BillSubscription.find(query).sort({
+        dueDate: 1,
+        createdAt: -1,
+      })
+    );
 
     const todayKey = getColomboTodayKey();
     const allEnriched = (Array.isArray(docs) ? docs : []).map((doc) =>
@@ -519,10 +522,12 @@ export const getBillById = async (req, res) => {
       });
     }
 
-    const bill = await BillSubscription.findOne({
-      _id: req.params.id,
-      user: req.user._id,
-    });
+    const bill = await execLean(
+      BillSubscription.findOne({
+        _id: req.params.id,
+        user: req.user._id,
+      })
+    );
 
     if (!bill) {
       return res.status(404).json({
@@ -958,10 +963,12 @@ export const markBillUnpaid = async (req, res) => {
       });
     }
 
-    const bill = await BillSubscription.findOne({
-      _id: req.params.id,
-      user: req.user._id,
-    });
+    const bill = await execLean(
+      BillSubscription.findOne({
+        _id: req.params.id,
+        user: req.user._id,
+      })
+    );
 
     if (!bill) {
       return res.status(404).json({

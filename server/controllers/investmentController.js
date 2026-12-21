@@ -6,6 +6,7 @@ import {
 } from '../utils/currencyUtils.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -177,9 +178,11 @@ export const createHolding = async (req, res) => {
 // GET /api/investments
 export const getPortfolio = async (req, res) => {
   try {
-    const rawHoldings = await InvestmentHolding.find({
-      user: req.user._id,
-    }).sort({ createdAt: -1 });
+    const rawHoldings = await execLean(
+      InvestmentHolding.find({
+        user: req.user._id,
+      }).sort({ createdAt: -1 })
+    );
 
     const holdings = (Array.isArray(rawHoldings) ? rawHoldings : []).map(
       enrichHolding

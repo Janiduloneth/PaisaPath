@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import { JWT_AUDIENCE, JWT_ISSUER } from '../controllers/authController.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 import { isValidObjectId } from '../utils/validation.js';
 
 // Protect Routes
@@ -71,10 +72,13 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // Find Logged-in User (explicitly exclude password hash as defense-in-depth)
+    // Find Logged-in User (minimal inclusive projection automatically excludes password hash)
     let user;
     try {
-      user = await User.findById(decoded.id).select('-password');
+      user = await execLean(
+        User.findById(decoded.id),
+        '_id name email tokenVersion'
+      );
     } catch (dbError) {
       console.error(
         'Authentication database error:',

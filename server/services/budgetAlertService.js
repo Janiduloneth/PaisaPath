@@ -7,6 +7,11 @@ import {
   isDateInBudgetRange,
 } from '../utils/budgetDateUtils.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
+import {
+  execLean,
+  executeBulkWriteIgnoreDuplicates,
+  isModelMethodAvailable,
+} from '../utils/queryHelpers.js';
 import { createPerUserSyncCoordinator } from '../utils/syncCoordinator.js';
 
 const budgetAlertCoordinator = createPerUserSyncCoordinator();
@@ -151,24 +156,35 @@ const areModelsReadyForSync = () => {
 };
 
 // Synchronize persisted budget alerts with current actual transaction spending.
-// - Creates alerts when spending reaches 50%, 75%, 90%, 100%, or exceeds 100%.
-// - Avoids duplicate notifications for the same budget, period, and threshold (including dismissed alerts).
-// - Removes stale alerts safely without overwriting concurrent dismissals or newer alert snapshots.
-const runSyncBudgetAlertsForUser = async (
+// Accepts optional prefetched { budgets, notifications } from syncAllNotificationsForUser
+// to eliminate duplicate collection reads while preserving all Stage 3B-1 guards.
+export const syncBudgetAlertsCore = async (
   userId,
-  referenceDate = new Date()
+  referenceDate = new Date(),
+  prefetched = null
 ) => {
   if (!userId || !areModelsReadyForSync()) {
     return { createdCount: 0, updatedCount: 0, removedCount: 0 };
   }
 
-  const rawBudgets = await Budget.find({ user: userId });
+  const rawBudgets =
+    prefetched && Array.isArray(prefetched.budgets)
+      ? prefetched.budgets
+      : await execLean(
+          Budget.find({ user: userId }),
+          '_id period scope category amount'
+        );
   const budgets = Array.isArray(rawBudgets) ? rawBudgets.map(toPlain) : [];
 
-  const rawExistingNotifications = await Notification.find({
-    user: userId,
-    type: 'budget_alert',
-  });
+  const rawExistingNotifications =
+    prefetched && Array.isArray(prefetched.notifications)
+      ? prefetched.notifications
+      : await execLean(
+          Notification.find({
+            user: userId,
+            type: 'budget_alert',
+          })
+        );
   const existingNotifications = Array.isArray(rawExistingNotifications)
     ? rawExistingNotifications.map(toPlain)
     : [];
@@ -204,14 +220,17 @@ const runSyncBudgetAlertsForUser = async (
     Math.max(...ranges.map((range) => range.endDate.getTime()))
   );
 
-  const rawExpenses = await Transaction.find({
-    user: userId,
-    type: 'expense',
-    date: {
-      $gte: minStartDate,
-      $lte: maxEndDate,
-    },
-  });
+  const rawExpenses = await execLean(
+    Transaction.find({
+      user: userId,
+      type: 'expense',
+      date: {
+        $gte: minStartDate,
+        $lte: maxEndDate,
+      },
+    }),
+    'amount category date type'
+  );
 
   const safeExpenses = Array.isArray(rawExpenses)
     ? rawExpenses.filter(
@@ -304,30 +323,11 @@ const runSyncBudgetAlertsForUser = async (
   }
 
   let removedCount = 0;
-
-  if (orphanedNotificationIds.length > 0) {
-    const res = await Notification.deleteMany({
-      user: userId,
-      _id: { $in: orphanedNotificationIds },
-    });
-    removedCount += Number(res?.deletedCount ?? orphanedNotificationIds.length);
-  }
-
-  // Guard threshold-drop deletes with isDismissed:false and optimistic snapshot fields
-  // so a concurrent dismissal or newer alert update is never deleted by a stale sync.
-  for (const staleNotif of staleThresholdNotifications) {
-    const res = await Notification.deleteMany({
-      user: userId,
-      _id: staleNotif._id,
-      isDismissed: false,
-      spentAmount: staleNotif.spentAmount,
-      budgetAmount: staleNotif.budgetAmount,
-    });
-    removedCount += Number(res?.deletedCount ?? 0);
-  }
-
   let createdCount = 0;
   let updatedCount = 0;
+
+  const docsToCreate = [];
+  const updatesToApply = [];
 
   for (const [budgetId, state] of budgetStateMap.entries()) {
     const {
@@ -361,38 +361,30 @@ const runSyncBudgetAlertsForUser = async (
     const existing = existingByKey.get(dedupeKey);
 
     if (!existing) {
-      try {
-        await Notification.create({
-          user: userId,
-          type: 'budget_alert',
-          budget: budget._id,
-          budgetPeriod: budget.period,
-          budgetScope: budget.scope,
-          budgetCategory: budget.scope === 'overall' ? '' : budget.category,
-          periodKey,
-          periodLabel: range.label,
-          thresholdKey: highestThreshold,
-          thresholdPercent: copy.thresholdPercent,
-          isOverBudget: copy.isOverBudget,
-          severity: copy.severity,
-          title: copy.title,
-          message: copy.message,
-          budgetAmount,
-          spentAmount,
-          remainingAmount,
-          percentageUsed,
-          isRead: false,
-          readAt: null,
-          isDismissed: false,
-          dismissedAt: null,
-        });
-        createdCount += 1;
-      } catch (error) {
-        // Ignore concurrent E11000 duplicate inserts cleanly
-        if (error?.code !== 11000) {
-          throw error;
-        }
-      }
+      docsToCreate.push({
+        user: userId,
+        type: 'budget_alert',
+        budget: budget._id,
+        budgetPeriod: budget.period,
+        budgetScope: budget.scope,
+        budgetCategory: budget.scope === 'overall' ? '' : budget.category,
+        periodKey,
+        periodLabel: range.label,
+        thresholdKey: highestThreshold,
+        thresholdPercent: copy.thresholdPercent,
+        isOverBudget: copy.isOverBudget,
+        severity: copy.severity,
+        title: copy.title,
+        message: copy.message,
+        budgetAmount,
+        spentAmount,
+        remainingAmount,
+        percentageUsed,
+        isRead: false,
+        readAt: null,
+        isDismissed: false,
+        dismissedAt: null,
+      });
     } else if (!existing.isDismissed) {
       const hasSnapshotChanged =
         existing.spentAmount !== spentAmount ||
@@ -404,30 +396,115 @@ const runSyncBudgetAlertsForUser = async (
           (budget.scope === 'overall' ? '' : budget.category);
 
       if (hasSnapshotChanged) {
-        // Guard with isDismissed:false so a concurrent dismissal is never overwritten by a refresh
-        const updatedNotif = await Notification.findOneAndUpdate(
-          { _id: existing._id, user: userId, isDismissed: false },
-          {
-            $set: {
-              budgetPeriod: budget.period,
-              budgetScope: budget.scope,
-              budgetCategory: budget.scope === 'overall' ? '' : budget.category,
-              periodLabel: range.label,
-              title: copy.title,
-              message: copy.message,
-              budgetAmount,
-              spentAmount,
-              remainingAmount,
-              percentageUsed,
-              isOverBudget: copy.isOverBudget,
-              severity: copy.severity,
-            },
+        updatesToApply.push({
+          filter: { _id: existing._id, user: userId, isDismissed: false },
+          set: {
+            budgetPeriod: budget.period,
+            budgetScope: budget.scope,
+            budgetCategory: budget.scope === 'overall' ? '' : budget.category,
+            periodLabel: range.label,
+            title: copy.title,
+            message: copy.message,
+            budgetAmount,
+            spentAmount,
+            remainingAmount,
+            percentageUsed,
+            isOverBudget: copy.isOverBudget,
+            severity: copy.severity,
           },
-          { new: true }
-        );
-        if (updatedNotif) {
-          updatedCount += 1;
+        });
+      }
+    }
+  }
+
+  const canBulkWrite = isModelMethodAvailable(Notification, 'bulkWrite');
+
+  if (canBulkWrite) {
+    const bulkOps = [];
+
+    if (orphanedNotificationIds.length > 0) {
+      bulkOps.push({
+        deleteMany: {
+          filter: {
+            user: userId,
+            _id: { $in: orphanedNotificationIds },
+          },
+        },
+      });
+    }
+
+    for (const staleNotif of staleThresholdNotifications) {
+      bulkOps.push({
+        deleteOne: {
+          filter: {
+            user: userId,
+            _id: staleNotif._id,
+            isDismissed: false,
+            spentAmount: staleNotif.spentAmount,
+            budgetAmount: staleNotif.budgetAmount,
+          },
+        },
+      });
+    }
+
+    for (const doc of docsToCreate) {
+      bulkOps.push({ insertOne: { document: doc } });
+    }
+
+    for (const upd of updatesToApply) {
+      bulkOps.push({
+        updateOne: {
+          filter: upd.filter,
+          update: { $set: upd.set },
+        },
+      });
+    }
+
+    if (bulkOps.length > 0) {
+      const bulkRes = await executeBulkWriteIgnoreDuplicates(Notification, bulkOps);
+      removedCount = bulkRes.deletedCount;
+      createdCount = bulkRes.insertedCount;
+      updatedCount = bulkRes.modifiedCount;
+    }
+  } else {
+    if (orphanedNotificationIds.length > 0) {
+      const res = await Notification.deleteMany({
+        user: userId,
+        _id: { $in: orphanedNotificationIds },
+      });
+      removedCount += Number(res?.deletedCount ?? orphanedNotificationIds.length);
+    }
+
+    for (const staleNotif of staleThresholdNotifications) {
+      const res = await Notification.deleteMany({
+        user: userId,
+        _id: staleNotif._id,
+        isDismissed: false,
+        spentAmount: staleNotif.spentAmount,
+        budgetAmount: staleNotif.budgetAmount,
+      });
+      removedCount += Number(res?.deletedCount ?? 0);
+    }
+
+    for (const doc of docsToCreate) {
+      try {
+        await Notification.create(doc);
+        createdCount += 1;
+      } catch (error) {
+        if (error?.code !== 11000) {
+          throw error;
         }
+      }
+    }
+
+    for (const upd of updatesToApply) {
+      const updatedNotif = await Notification.findOneAndUpdate(
+        upd.filter,
+        { $set: upd.set },
+        { new: true }
+      );
+      if (updatedNotif) {
+        updatedCount += 1;
       }
     }
   }
@@ -446,6 +523,6 @@ export const syncBudgetAlertsForUser = (userId, referenceDate = new Date()) => {
   return budgetAlertCoordinator.run(
     userId,
     [userId, referenceDate],
-    runSyncBudgetAlertsForUser
+    syncBudgetAlertsCore
   );
 };

@@ -3,6 +3,8 @@ import RecurringTransaction from '../models/RecurringTransaction.js';
 import Transaction from '../models/Transaction.js';
 import { syncBudgetAlertsForUser } from './budgetAlertService.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean, isModelMethodAvailable } from '../utils/queryHelpers.js';
+import { createPerUserSyncCoordinator } from '../utils/syncCoordinator.js';
 import {
   dateKeyToTransactionDate,
   getColomboTodayKey,
@@ -11,6 +13,8 @@ import {
 
 // Safety cap per rule per sync to prevent accidental infinite/huge catch-up loops
 export const MAX_OCCURRENCES_PER_SYNC = 366;
+
+const recurringSyncCoordinator = createPerUserSyncCoordinator();
 
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
 
@@ -23,9 +27,9 @@ const areModelsReadyForRecurringSync = () => {
   return recurringAvailable && txAvailable;
 };
 
-// Generate all due occurrences up to today (Asia/Colombo) for the user's active recurring rules.
-// Idempotent: checks existing (user, recurringRule, occurrenceKey) and handles E11000 safely.
-export const processDueRecurringTransactions = async (
+// Core generator (exported for cross-process concurrency unit tests; normal callers use
+// processDueRecurringTransactions which adds per-user in-process coalescing).
+export const runProcessDueRecurringTransactions = async (
   userId,
   referenceDate = new Date()
 ) => {
@@ -38,10 +42,15 @@ export const processDueRecurringTransactions = async (
     return { generatedCount: 0, processedRules: 0 };
   }
 
-  const rawActiveRules = await RecurringTransaction.find({
-    user: userId,
-    status: 'active',
-  });
+  // Query only active rules due on or before today (or with null nextRunDate to mark completed),
+  // leveraging the { user: 1, status: 1, nextRunDate: 1 } compound index.
+  const rawActiveRules = await execLean(
+    RecurringTransaction.find({
+      user: userId,
+      status: 'active',
+      $or: [{ nextRunDate: null }, { nextRunDate: { $lte: todayKey } }],
+    })
+  );
 
   const activeRules = Array.isArray(rawActiveRules)
     ? rawActiveRules.map(toPlain)
@@ -49,6 +58,8 @@ export const processDueRecurringTransactions = async (
 
   let generatedCount = 0;
   let processedRules = 0;
+
+  const canBatchInsert = isModelMethodAvailable(Transaction, 'insertMany');
 
   for (const rule of activeRules) {
     if (!rule.nextRunDate) {
@@ -82,7 +93,6 @@ export const processDueRecurringTransactions = async (
     processedRules += 1;
     let cursorKey = rule.nextRunDate;
     let lastGenerated = rule.lastGeneratedDate || null;
-    let occurrenceCount = Number(rule.occurrenceCount) || 0;
     let generatedForRule = 0;
     let iterations = 0;
     let status = rule.status;
@@ -90,44 +100,17 @@ export const processDueRecurringTransactions = async (
     const upperBoundKey =
       rule.endDate && rule.endDate < todayKey ? rule.endDate : todayKey;
 
+    // 1. Pre-compute all due occurrence keys in memory (bounded by MAX_OCCURRENCES_PER_SYNC)
+    const candidateKeys = [];
     while (
       cursorKey &&
       cursorKey <= upperBoundKey &&
       iterations < MAX_OCCURRENCES_PER_SYNC
     ) {
       iterations += 1;
-
-      const existingTx = await Transaction.findOne({
-        user: userId,
-        recurringRule: rule._id,
-        occurrenceKey: cursorKey,
-      });
-
-      if (!existingTx) {
-        try {
-          await Transaction.create({
-            user: userId,
-            name: rule.name,
-            amount: rule.amount,
-            category: rule.category,
-            type: rule.type,
-            date: dateKeyToTransactionDate(cursorKey),
-            description: rule.description || `Recurring (${rule.frequency})`,
-            recurringRule: rule._id,
-            occurrenceKey: cursorKey,
-          });
-          generatedCount += 1;
-          generatedForRule += 1;
-          occurrenceCount += 1;
-        } catch (error) {
-          // Concurrent duplicate insert is safely ignored (idempotent)
-          if (error?.code !== 11000) {
-            throw error;
-          }
-        }
-      }
-
+      candidateKeys.push(cursorKey);
       lastGenerated = cursorKey;
+
       const nextKey = getNextOccurrenceAfter(
         rule.startDate,
         rule.frequency,
@@ -141,6 +124,83 @@ export const processDueRecurringTransactions = async (
       }
 
       cursorKey = nextKey;
+    }
+
+    // 2. Batch-check existing occurrences in 1 query (eliminates per-occurrence findOne N+1)
+    let existingKeySet = new Set();
+    if (candidateKeys.length > 0) {
+      const existingTxs = await execLean(
+        Transaction.find({
+          user: userId,
+          recurringRule: rule._id,
+          occurrenceKey: { $in: candidateKeys },
+        }),
+        'occurrenceKey'
+      );
+      existingKeySet = new Set(
+        (Array.isArray(existingTxs) ? existingTxs : [])
+          .map((t) => t?.occurrenceKey)
+          .filter(Boolean)
+      );
+    }
+
+    const missingDocs = candidateKeys
+      .filter((key) => !existingKeySet.has(key))
+      .map((key) => ({
+        user: userId,
+        name: rule.name,
+        amount: rule.amount,
+        category: rule.category,
+        type: rule.type,
+        date: dateKeyToTransactionDate(key),
+        description: rule.description || `Recurring (${rule.frequency})`,
+        recurringRule: rule._id,
+        occurrenceKey: key,
+      }));
+
+    // 3. Batch-insert missing occurrences via insertMany({ ordered: false }) with safe E11000 handling
+    if (missingDocs.length > 0) {
+      if (canBatchInsert) {
+        try {
+          const inserted = await Transaction.insertMany(missingDocs, {
+            ordered: false,
+          });
+          generatedForRule = Array.isArray(inserted)
+            ? inserted.length
+            : missingDocs.length;
+        } catch (bulkError) {
+          const writeErrors = Array.isArray(bulkError?.writeErrors)
+            ? bulkError.writeErrors
+            : null;
+          if (writeErrors) {
+            const nonDupError = writeErrors.find((we) => we?.code !== 11000);
+            if (nonDupError) {
+              throw bulkError;
+            }
+            generatedForRule = Array.isArray(bulkError?.insertedDocs)
+              ? bulkError.insertedDocs.length
+              : Math.max(0, missingDocs.length - writeErrors.length);
+          } else if (bulkError?.code === 11000) {
+            generatedForRule = Array.isArray(bulkError?.insertedDocs)
+              ? bulkError.insertedDocs.length
+              : 0;
+          } else {
+            throw bulkError;
+          }
+        }
+      } else {
+        for (const doc of missingDocs) {
+          try {
+            await Transaction.create(doc);
+            generatedForRule += 1;
+          } catch (error) {
+            if (error?.code !== 11000) {
+              throw error;
+            }
+          }
+        }
+      }
+      generatedCount += generatedForRule;
     }
 
     if (
@@ -194,4 +254,20 @@ export const processDueRecurringTransactions = async (
   }
 
   return { generatedCount, processedRules };
+};
+
+// Generate all due occurrences up to today (Asia/Colombo) for the user's active recurring rules.
+// Serialized/coalesced per user in-process and idempotent across processes via unique index.
+export const processDueRecurringTransactions = (
+  userId,
+  referenceDate = new Date()
+) => {
+  if (!userId || !areModelsReadyForRecurringSync()) {
+    return Promise.resolve({ generatedCount: 0, processedRules: 0 });
+  }
+  return recurringSyncCoordinator.run(
+    userId,
+    [userId, referenceDate],
+    runProcessDueRecurringTransactions
+  );
 };

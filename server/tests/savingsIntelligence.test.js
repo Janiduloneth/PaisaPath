@@ -68,6 +68,14 @@ describe('Phase 3 Savings Intelligence, Plans & Goal Milestones API', () => {
       if (expected && typeof expected === 'object' && '$in' in expected) {
         const set = new Set(expected.$in.map((v) => String(v)));
         if (!set.has(String(doc[key]))) return false;
+      } else if (
+        expected &&
+        typeof expected === 'object' &&
+        ('$gte' in expected || '$lte' in expected)
+      ) {
+        const docTime = new Date(doc[key]).getTime();
+        if (expected.$gte && docTime < expected.$gte.getTime()) return false;
+        if (expected.$lte && docTime > expected.$lte.getTime()) return false;
       } else if (typeof expected === 'boolean') {
         if (Boolean(doc[key]) !== expected) return false;
       } else if (String(doc[key]) !== String(expected)) {

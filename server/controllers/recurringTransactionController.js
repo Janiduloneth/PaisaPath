@@ -10,6 +10,7 @@ import {
 } from '../utils/recurringDateUtils.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 import {
   HttpAbortError,
   TransactionNotSupportedError,
@@ -240,9 +241,11 @@ export const getRecurringTransactions = async (req, res) => {
       console.error('RECURRING SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
-    const rules = await RecurringTransaction.find(query).sort({
-      createdAt: -1,
-    });
+    const rules = await execLean(
+      RecurringTransaction.find(query).sort({
+        createdAt: -1,
+      })
+    );
 
     const list = Array.isArray(rules) ? rules : [];
     const summary = buildRecurringSummary(list);
@@ -274,10 +277,12 @@ export const getRecurringTransactionById = async (req, res) => {
       });
     }
 
-    const rule = await RecurringTransaction.findOne({
-      _id: req.params.id,
-      user: req.user._id,
-    });
+    const rule = await execLean(
+      RecurringTransaction.findOne({
+        _id: req.params.id,
+        user: req.user._id,
+      })
+    );
 
     if (!rule) {
       return res.status(404).json({
@@ -807,9 +812,11 @@ export const deleteRecurringTransaction = async (req, res) => {
 export const triggerRecurringProcessing = async (req, res) => {
   try {
     const syncResult = await processDueRecurringTransactions(req.user._id);
-    const rules = await RecurringTransaction.find({
-      user: req.user._id,
-    }).sort({ createdAt: -1 });
+    const rules = await execLean(
+      RecurringTransaction.find({
+        user: req.user._id,
+      }).sort({ createdAt: -1 })
+    );
 
     const list = Array.isArray(rules) ? rules : [];
 

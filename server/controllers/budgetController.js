@@ -7,6 +7,7 @@ import {
 } from '../utils/budgetDateUtils.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -58,14 +59,17 @@ const enrichBudgetsWithSpending = async (
     Math.max(...ranges.map((range) => range.endDate.getTime()))
   );
 
-  const expenseTransactions = await Transaction.find({
-    user: userId,
-    type: 'expense',
-    date: {
-      $gte: minStartDate,
-      $lte: maxEndDate,
-    },
-  });
+  const expenseTransactions = await execLean(
+    Transaction.find({
+      user: userId,
+      type: 'expense',
+      date: {
+        $gte: minStartDate,
+        $lte: maxEndDate,
+      },
+    }),
+    'amount category date type'
+  );
 
   const safeExpenses = Array.isArray(expenseTransactions)
     ? expenseTransactions.filter(
@@ -273,12 +277,14 @@ export const getBudgets = async (req, res) => {
       query.period = parsedPeriod.value;
     }
 
-    const budgets = await Budget.find(query).sort({
-      period: 1,
-      scope: -1,
-      category: 1,
-      createdAt: -1,
-    });
+    const budgets = await execLean(
+      Budget.find(query).sort({
+        period: 1,
+        scope: -1,
+        category: 1,
+        createdAt: -1,
+      })
+    );
 
     const enrichedBudgets = await enrichBudgetsWithSpending(
       budgets,
@@ -310,10 +316,12 @@ export const getBudgetById = async (req, res) => {
       });
     }
 
-    const budget = await Budget.findOne({
-      _id: req.params.id,
-      user: req.user._id,
-    });
+    const budget = await execLean(
+      Budget.findOne({
+        _id: req.params.id,
+        user: req.user._id,
+      })
+    );
 
     if (!budget) {
       return res.status(404).json({

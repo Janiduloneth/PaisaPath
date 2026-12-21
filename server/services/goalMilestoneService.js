@@ -2,6 +2,11 @@ import mongoose from 'mongoose';
 import SavingsGoal from '../models/SavingsGoal.js';
 import Notification from '../models/Notification.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
+import {
+  execLean,
+  executeBulkWriteIgnoreDuplicates,
+  isModelMethodAvailable,
+} from '../utils/queryHelpers.js';
 import { createPerUserSyncCoordinator } from '../utils/syncCoordinator.js';
 
 const goalMilestoneCoordinator = createPerUserSyncCoordinator();
@@ -91,19 +96,31 @@ const areModelsReadyForMilestoneSync = () => {
   return goalAvailable && notifAvailable;
 };
 
-// Synchronize positive goal milestone notifications for a user without duplicates
-const runSyncGoalMilestonesForUser = async (userId) => {
+// Synchronize positive goal milestone notifications for a user without duplicates.
+// Accepts optional prefetched { goals, notifications } from syncAllNotificationsForUser.
+export const syncGoalMilestonesCore = async (userId, prefetched = null) => {
   if (!userId || !areModelsReadyForMilestoneSync()) {
     return { createdCount: 0, removedCount: 0 };
   }
 
-  const rawGoals = await SavingsGoal.find({ user: userId });
+  const rawGoals =
+    prefetched && Array.isArray(prefetched.goals)
+      ? prefetched.goals
+      : await execLean(
+          SavingsGoal.find({ user: userId }),
+          '_id name targetAmount savedAmount category'
+        );
   const goals = Array.isArray(rawGoals) ? rawGoals.map(toPlain) : [];
 
-  const rawExisting = await Notification.find({
-    user: userId,
-    type: 'goal_milestone',
-  });
+  const rawExisting =
+    prefetched && Array.isArray(prefetched.notifications)
+      ? prefetched.notifications
+      : await execLean(
+          Notification.find({
+            user: userId,
+            type: 'goal_milestone',
+          })
+        );
   const existing = Array.isArray(rawExisting) ? rawExisting.map(toPlain) : [];
 
   if (goals.length === 0) {
@@ -145,28 +162,8 @@ const runSyncGoalMilestonesForUser = async (userId) => {
   }
 
   let removedCount = 0;
-
-  if (orphanedIds.length > 0) {
-    const res = await Notification.deleteMany({
-      user: userId,
-      _id: { $in: orphanedIds },
-    });
-    removedCount += Number(res?.deletedCount ?? orphanedIds.length);
-  }
-
-  // Guard threshold-drop deletes with isDismissed:false and optimistic snapshot fields
-  for (const staleNotif of staleThresholdNotifs) {
-    const res = await Notification.deleteMany({
-      user: userId,
-      _id: staleNotif._id,
-      isDismissed: false,
-      spentAmount: staleNotif.spentAmount,
-      budgetAmount: staleNotif.budgetAmount,
-    });
-    removedCount += Number(res?.deletedCount ?? 0);
-  }
-
   let createdCount = 0;
+  const docsToCreate = [];
 
   for (const goal of goals) {
     const targetAmount = roundCurrency(Number(goal.targetAmount) || 0);
@@ -191,36 +188,89 @@ const runSyncGoalMilestonesForUser = async (userId) => {
     });
     if (!copy) continue;
 
-    try {
-      await Notification.create({
-        user: userId,
-        type: 'goal_milestone',
-        budget: null,
-        goal: goal._id,
-        budgetPeriod: null,
-        budgetScope: null,
-        budgetCategory: goal.category || 'Savings',
-        periodKey: `goal:${String(goal._id)}`,
-        periodLabel: goal.name,
-        thresholdKey: highest,
-        thresholdPercent: copy.thresholdPercent,
-        isOverBudget: false,
-        severity: copy.severity,
-        title: copy.title,
-        message: copy.message,
-        budgetAmount: targetAmount,
-        spentAmount: savedAmount,
-        remainingAmount,
-        percentageUsed: Math.min(100, percentageUsed),
-        isRead: false,
-        readAt: null,
-        isDismissed: false,
-        dismissedAt: null,
+    docsToCreate.push({
+      user: userId,
+      type: 'goal_milestone',
+      budget: null,
+      goal: goal._id,
+      budgetPeriod: null,
+      budgetScope: null,
+      budgetCategory: goal.category || 'Savings',
+      periodKey: `goal:${String(goal._id)}`,
+      periodLabel: goal.name,
+      thresholdKey: highest,
+      thresholdPercent: copy.thresholdPercent,
+      isOverBudget: false,
+      severity: copy.severity,
+      title: copy.title,
+      message: copy.message,
+      budgetAmount: targetAmount,
+      spentAmount: savedAmount,
+      remainingAmount,
+      percentageUsed: Math.min(100, percentageUsed),
+      isRead: false,
+      readAt: null,
+      isDismissed: false,
+      dismissedAt: null,
+    });
+  }
+
+  if (isModelMethodAvailable(Notification, 'bulkWrite')) {
+    const bulkOps = [];
+    if (orphanedIds.length > 0) {
+      bulkOps.push({
+        deleteMany: { filter: { user: userId, _id: { $in: orphanedIds } } },
       });
-      createdCount += 1;
-    } catch (error) {
-      if (error?.code !== 11000) {
-        throw error;
+    }
+    for (const staleNotif of staleThresholdNotifs) {
+      bulkOps.push({
+        deleteOne: {
+          filter: {
+            user: userId,
+            _id: staleNotif._id,
+            isDismissed: false,
+            spentAmount: staleNotif.spentAmount,
+            budgetAmount: staleNotif.budgetAmount,
+          },
+        },
+      });
+    }
+    for (const doc of docsToCreate) {
+      bulkOps.push({ insertOne: { document: doc } });
+    }
+    if (bulkOps.length > 0) {
+      const bulkRes = await executeBulkWriteIgnoreDuplicates(Notification, bulkOps);
+      removedCount = bulkRes.deletedCount;
+      createdCount = bulkRes.insertedCount;
+    }
+  } else {
+    if (orphanedIds.length > 0) {
+      const res = await Notification.deleteMany({
+        user: userId,
+        _id: { $in: orphanedIds },
+      });
+      removedCount += Number(res?.deletedCount ?? orphanedIds.length);
+    }
+
+    for (const staleNotif of staleThresholdNotifs) {
+      const res = await Notification.deleteMany({
+        user: userId,
+        _id: staleNotif._id,
+        isDismissed: false,
+        spentAmount: staleNotif.spentAmount,
+        budgetAmount: staleNotif.budgetAmount,
+      });
+      removedCount += Number(res?.deletedCount ?? 0);
+    }
+
+    for (const doc of docsToCreate) {
+      try {
+        await Notification.create(doc);
+        createdCount += 1;
+      } catch (error) {
+        if (error?.code !== 11000) {
+          throw error;
+        }
       }
     }
   }
@@ -235,6 +285,6 @@ export const syncGoalMilestonesForUser = (userId) => {
   return goalMilestoneCoordinator.run(
     userId,
     [userId],
-    runSyncGoalMilestonesForUser
+    syncGoalMilestonesCore
   );
 };

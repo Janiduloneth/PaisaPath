@@ -4,6 +4,7 @@ import UserPreference, {
 import { SUPPORTED_CURRENCY_CODES } from '../utils/currencyUtils.js';
 import { isPlainObject, parseReminderDays } from '../utils/validation.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 
 const SUPPORTED_CURRENCIES = SUPPORTED_CURRENCY_CODES;
 
@@ -55,7 +56,7 @@ const mergeWithDefaults = (doc, userId) => {
 // GET /api/preferences
 export const getUserPreferences = async (req, res) => {
   try {
-    const doc = await UserPreference.findOne({ user: req.user._id });
+    const doc = await execLean(UserPreference.findOne({ user: req.user._id }));
     const data = mergeWithDefaults(doc, req.user._id);
 
     return res.status(200).json({

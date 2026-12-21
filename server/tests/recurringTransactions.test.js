@@ -64,7 +64,11 @@ describe('Recurring Transactions API & Idempotent Generator', () => {
 
   const matchesQuery = (doc, query) => {
     for (const [key, expected] of Object.entries(query)) {
-      if (expected && typeof expected === 'object' && '$ne' in expected) {
+      if (key === '$or' && Array.isArray(expected)) {
+        if (!expected.some((branch) => matchesQuery(doc, branch))) return false;
+      } else if (expected === null) {
+        if (doc[key] !== null && doc[key] !== undefined) return false;
+      } else if (expected && typeof expected === 'object' && '$ne' in expected) {
         if (String(doc[key]) === String(expected.$ne)) return false;
       } else if (expected && typeof expected === 'object' && '$in' in expected) {
         const set = new Set(expected.$in.map((v) => String(v)));
@@ -74,9 +78,16 @@ describe('Recurring Transactions API & Idempotent Generator', () => {
         typeof expected === 'object' &&
         ('$gte' in expected || '$lte' in expected)
       ) {
-        const docTime = new Date(doc[key]).getTime();
-        if (expected.$gte && docTime < expected.$gte.getTime()) return false;
-        if (expected.$lte && docTime > expected.$lte.getTime()) return false;
+        if (typeof expected.$gte === 'string' || typeof expected.$lte === 'string') {
+          const val = doc[key];
+          if (typeof val !== 'string') return false;
+          if (expected.$gte && val < expected.$gte) return false;
+          if (expected.$lte && val > expected.$lte) return false;
+        } else {
+          const docTime = new Date(doc[key]).getTime();
+          if (expected.$gte && docTime < expected.$gte.getTime()) return false;
+          if (expected.$lte && docTime > expected.$lte.getTime()) return false;
+        }
       } else if (typeof expected === 'boolean') {
         if (Boolean(doc[key]) !== expected) return false;
       } else if (String(doc[key]) !== String(expected)) {

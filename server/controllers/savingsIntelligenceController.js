@@ -12,6 +12,7 @@ import {
 import { estimateMonthlyBillingCost } from './billController.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 
 const roundPercent = roundPercentage;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
@@ -373,14 +374,38 @@ export const computeSavingsIntelligence = ({
   };
 };
 
+export const getColomboWindowStartUtc = (todayKey, monthCount = 3) => {
+  const parts = parseDateKey(todayKey);
+  if (!parts) return null;
+  // Earliest calendar month in the N-month window, minus 24h UTC safety margin
+  // so UTC+05:30 midnight boundary transactions are never excluded at the DB layer.
+  const firstDayUtcMs = Date.UTC(parts.year, parts.month - monthCount, 1, 0, 0, 0);
+  return new Date(firstDayUtcMs - 24 * 60 * 60 * 1000);
+};
+
 // GET /api/savings-intelligence
 export const getSavingsIntelligence = async (req, res) => {
   try {
+    const todayKey = getColomboTodayKey();
+    const threeMonthStartUtc = getColomboWindowStartUtc(todayKey, 3);
+    const txFilter = threeMonthStartUtc
+      ? { user: req.user._id, date: { $gte: threeMonthStartUtc } }
+      : { user: req.user._id };
+
     const [transactions, goals, plans, bills] = await Promise.all([
-      Transaction.find({ user: req.user._id }),
-      SavingsGoal.find({ user: req.user._id }),
-      SavingsPlan.find({ user: req.user._id }),
-      BillSubscription.find({ user: req.user._id }),
+      execLean(Transaction.find(txFilter), 'amount type category date'),
+      execLean(
+        SavingsGoal.find({ user: req.user._id }),
+        '_id name targetAmount savedAmount targetDate category'
+      ),
+      execLean(
+        SavingsPlan.find({ user: req.user._id }),
+        '_id goal name contributionAmount frequency status'
+      ),
+      execLean(
+        BillSubscription.find({ user: req.user._id }),
+        '_id kind amount billingFrequency status'
+      ),
     ]);
 
     const analysis = computeSavingsIntelligence({
@@ -388,6 +413,7 @@ export const getSavingsIntelligence = async (req, res) => {
       goals: Array.isArray(goals) ? goals : [],
       plans: Array.isArray(plans) ? plans : [],
       bills: Array.isArray(bills) ? bills : [],
+      todayKey,
     });
 
     return res.status(200).json({

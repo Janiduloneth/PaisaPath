@@ -1,21 +1,14 @@
 import mongoose from 'mongoose';
 import Notification from '../models/Notification.js';
 import UserPreference from '../models/UserPreference.js';
-import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
-import { syncGoalMilestonesForUser } from '../services/goalMilestoneService.js';
-import { syncFinancialRemindersForUser } from '../services/financialReminderService.js';
+import { syncAllNotificationsForUser } from '../services/notificationSyncService.js';
 import { isPlainObject, isValidObjectId } from '../utils/validation.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 
 const NOTIFICATION_FILTERS = Object.freeze(['all', 'unread']);
 
-const getAllowedNotificationTypes = async (userId) => {
-  const isDbConnected = mongoose.connection.readyState === 1;
-  if (!isDbConnected && UserPreference.findOne === mongoose.Model.findOne) {
-    return null;
-  }
-
-  const prefs = await UserPreference.findOne({ user: userId });
+const buildAllowedTypesFromPrefs = (prefs) => {
   const np = prefs?.notificationPreferences;
   if (!np) return null;
 
@@ -29,13 +22,48 @@ const getAllowedNotificationTypes = async (userId) => {
   return allowed;
 };
 
-const fetchActiveNotificationsResponse = async (userId, filter = 'all') => {
-  const allActive = await Notification.find({
-    user: userId,
-    isDismissed: false,
-  }).sort({ createdAt: -1 });
+const getAllowedNotificationTypes = async (userId, prefetchedPrefs = undefined) => {
+  if (prefetchedPrefs !== undefined) {
+    return buildAllowedTypesFromPrefs(prefetchedPrefs);
+  }
 
-  const allowedTypes = await getAllowedNotificationTypes(userId);
+  const isDbConnected = mongoose.connection.readyState === 1;
+  if (!isDbConnected && UserPreference.findOne === mongoose.Model.findOne) {
+    return null;
+  }
+
+  const prefs = await execLean(
+    UserPreference.findOne({ user: userId }),
+    'notificationPreferences'
+  );
+  return buildAllowedTypesFromPrefs(prefs);
+};
+
+const fetchActiveNotificationsResponse = async (
+  userId,
+  filter = 'all',
+  syncContext = null
+) => {
+  let allActive;
+  if (
+    syncContext &&
+    !syncContext.didMutate &&
+    Array.isArray(syncContext.allNotifications)
+  ) {
+    allActive = syncContext.allNotifications.filter((item) => !item?.isDismissed);
+  } else {
+    allActive = await execLean(
+      Notification.find({
+        user: userId,
+        isDismissed: false,
+      }).sort({ createdAt: -1 })
+    );
+  }
+
+  const allowedTypes = await getAllowedNotificationTypes(
+    userId,
+    syncContext?.hasPreferences ? syncContext.preferences : undefined
+  );
   const list = (Array.isArray(allActive) ? allActive : []).filter(
     (item) => !allowedTypes || allowedTypes.has(item.type)
   );
@@ -69,13 +97,12 @@ export const getNotifications = async (req, res) => {
       filter = normalized;
     }
 
-    await Promise.all([
-      syncBudgetAlertsForUser(req.user._id),
-      syncGoalMilestonesForUser(req.user._id),
-      syncFinancialRemindersForUser(req.user._id),
-    ]);
-
-    const result = await fetchActiveNotificationsResponse(req.user._id, filter);
+    const syncContext = await syncAllNotificationsForUser(req.user._id);
+    const result = await fetchActiveNotificationsResponse(
+      req.user._id,
+      filter,
+      syncContext
+    );
 
     return res.status(200).json({
       success: true,
@@ -94,12 +121,13 @@ export const getNotifications = async (req, res) => {
 // Explicitly refresh budget alerts and return updated active notifications
 export const refreshNotifications = async (req, res) => {
   try {
-    const [syncSummary] = await Promise.all([
-      syncBudgetAlertsForUser(req.user._id),
-      syncGoalMilestonesForUser(req.user._id),
-      syncFinancialRemindersForUser(req.user._id),
-    ]);
-    const result = await fetchActiveNotificationsResponse(req.user._id, 'all');
+    const syncContext = await syncAllNotificationsForUser(req.user._id);
+    const syncSummary = syncContext.budgetSummary;
+    const result = await fetchActiveNotificationsResponse(
+      req.user._id,
+      'all',
+      syncContext
+    );
 
     return res.status(200).json({
       success: true,

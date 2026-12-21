@@ -12,6 +12,7 @@ import {
 } from '../utils/recurringDateUtils.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 import {
   HttpAbortError,
   TransactionNotSupportedError,
@@ -188,8 +189,11 @@ export const createSavingsPlan = async (req, res) => {
 export const getSavingsPlans = async (req, res) => {
   try {
     const [rawPlans, rawGoals] = await Promise.all([
-      SavingsPlan.find({ user: req.user._id }).sort({ createdAt: -1 }),
-      SavingsGoal.find({ user: req.user._id }),
+      execLean(SavingsPlan.find({ user: req.user._id }).sort({ createdAt: -1 })),
+      execLean(
+        SavingsGoal.find({ user: req.user._id }),
+        '_id name targetAmount savedAmount category'
+      ),
     ]);
 
     const plans = Array.isArray(rawPlans) ? rawPlans : [];
@@ -380,10 +384,13 @@ export const updateSavingsPlan = async (req, res) => {
       });
     }
 
-    const goal = await SavingsGoal.findOne({
-      _id: updated.goal,
-      user: req.user._id,
-    });
+    const goal = await execLean(
+      SavingsGoal.findOne({
+        _id: updated.goal,
+        user: req.user._id,
+      }),
+      '_id name targetAmount savedAmount category'
+    );
     const goalMap = goal ? new Map([[String(goal._id), goal]]) : new Map();
     const [enriched] = enrichPlans([updated], goalMap, getColomboTodayKey());
 

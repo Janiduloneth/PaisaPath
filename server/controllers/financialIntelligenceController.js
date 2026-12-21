@@ -16,6 +16,7 @@ import {
 import { estimateMonthlyBillingCost } from './billController.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean, isModelMethodAvailable } from '../utils/queryHelpers.js';
 
 const roundPercent = roundPercentage;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
@@ -46,6 +47,7 @@ export const computeFinancialIntelligence = ({
   bills = [],
   debts = [],
   todayKey = getColomboTodayKey(),
+  allTimeTotals = null,
 }) => {
   const plainTx = transactions.map(toPlain);
   const months = getRecentMonthsOrdered(todayKey, 6);
@@ -64,9 +66,17 @@ export const computeFinancialIntelligence = ({
     ])
   );
 
-  let allTimeIncome = 0;
-  let allTimeExpenses = 0;
-  let allTimeSavings = 0;
+  const hasPrecomputedAllTime =
+    allTimeTotals && typeof allTimeTotals === 'object';
+  let allTimeIncome = hasPrecomputedAllTime
+    ? Number(allTimeTotals.income) || 0
+    : 0;
+  let allTimeExpenses = hasPrecomputedAllTime
+    ? Number(allTimeTotals.expenses) || 0
+    : 0;
+  let allTimeSavings = hasPrecomputedAllTime
+    ? Number(allTimeTotals.savings) || 0
+    : 0;
   let weekendSpend = 0;
   let weekdaySpend = 0;
   let expenseCountRecent = 0;
@@ -77,9 +87,11 @@ export const computeFinancialIntelligence = ({
     const amount = Number(tx.amount) || 0;
     if (amount <= 0) continue;
 
-    if (tx.type === 'income') allTimeIncome += amount;
-    else if (tx.type === 'expense') allTimeExpenses += amount;
-    else if (tx.type === 'saving') allTimeSavings += amount;
+    if (!hasPrecomputedAllTime) {
+      if (tx.type === 'income') allTimeIncome += amount;
+      else if (tx.type === 'expense') allTimeExpenses += amount;
+      else if (tx.type === 'saving') allTimeSavings += amount;
+    }
 
     const dateKey = getColomboDateKey(tx.date);
     const monthKey = dateKey ? dateKey.slice(0, 7) : '';
@@ -469,14 +481,76 @@ export const computeFinancialIntelligence = ({
 // GET /api/financial-intelligence
 export const getFinancialIntelligence = async (req, res) => {
   try {
-    const [transactions, budgets, recurringRules, bills, debts] =
-      await Promise.all([
-        Transaction.find({ user: req.user._id }),
+    const todayKey = getColomboTodayKey();
+    const todayParts = parseDateKey(todayKey);
+    const sixMonthStartUtc = todayParts
+      ? new Date(
+          Date.UTC(todayParts.year, todayParts.month - 6, 1, 0, 0, 0) -
+            24 * 60 * 60 * 1000
+        )
+      : null;
+    const useAggregate =
+      Boolean(sixMonthStartUtc) &&
+      isModelMethodAvailable(Transaction, 'aggregate');
+
+    const [
+      aggregateTotalsRows,
+      transactions,
+      budgets,
+      recurringRules,
+      bills,
+      debts,
+    ] = await Promise.all([
+      useAggregate
+        ? Transaction.aggregate([
+            {
+              $match: {
+                user: req.user._id,
+                amount: { $gt: 0 },
+              },
+            },
+            {
+              $group: {
+                _id: '$type',
+                total: { $sum: '$amount' },
+              },
+            },
+          ])
+        : Promise.resolve(null),
+      execLean(
+        Transaction.find(
+          useAggregate
+            ? { user: req.user._id, date: { $gte: sixMonthStartUtc } }
+            : { user: req.user._id }
+        ),
+        'amount type category date'
+      ),
+      execLean(
         Budget.find({ user: req.user._id }),
+        'period scope category amount'
+      ),
+      execLean(
         RecurringTransaction.find({ user: req.user._id }),
+        '_id status type amount frequency'
+      ),
+      execLean(
         BillSubscription.find({ user: req.user._id }),
-        DebtAccount.find({ user: req.user._id }),
-      ]);
+        'status dueDate amount billingFrequency recurringRule'
+      ),
+      execLean(DebtAccount.find({ user: req.user._id }), 'status minimumPayment'),
+    ]);
+
+    let allTimeTotals = null;
+    if (Array.isArray(aggregateTotalsRows)) {
+      allTimeTotals = { income: 0, expenses: 0, savings: 0 };
+      for (const row of aggregateTotalsRows) {
+        if (row?._id === 'income') allTimeTotals.income = Number(row.total) || 0;
+        else if (row?._id === 'expense')
+          allTimeTotals.expenses = Number(row.total) || 0;
+        else if (row?._id === 'saving')
+          allTimeTotals.savings = Number(row.total) || 0;
+      }
+    }
 
     const data = computeFinancialIntelligence({
       transactions: Array.isArray(transactions) ? transactions : [],
@@ -484,6 +558,8 @@ export const getFinancialIntelligence = async (req, res) => {
       recurringRules: Array.isArray(recurringRules) ? recurringRules : [],
       bills: Array.isArray(bills) ? bills : [],
       debts: Array.isArray(debts) ? debts : [],
+      todayKey,
+      allTimeTotals,
     });
 
     return res.status(200).json({

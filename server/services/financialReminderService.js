@@ -7,6 +7,11 @@ import { getColomboDateKey } from '../utils/budgetDateUtils.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import { computeDaysBetweenKeys } from '../controllers/billController.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
+import {
+  execLean,
+  executeBulkWriteIgnoreDuplicates,
+  isModelMethodAvailable,
+} from '../utils/queryHelpers.js';
 import { createPerUserSyncCoordinator } from '../utils/syncCoordinator.js';
 
 const reminderCoordinator = createPerUserSyncCoordinator();
@@ -26,10 +31,13 @@ const areModelsReadyForReminderSync = () => {
   return billAvailable && notifAvailable;
 };
 
-// Synchronize deduplicated financial reminders for upcoming/overdue bills, subscriptions, and goal target dates
-const runSyncFinancialRemindersForUser = async (
+// Synchronize deduplicated financial reminders for upcoming/overdue bills, subscriptions, and goal target dates.
+// Accepts optional prefetched { prefs, hasPrefs, bills, goals, goalsAvailable, notifications }
+// from syncAllNotificationsForUser to avoid duplicate collection reads.
+export const syncFinancialRemindersCore = async (
   userId,
-  referenceDate = new Date()
+  referenceDate = new Date(),
+  prefetched = null
 ) => {
   if (!userId || !areModelsReadyForReminderSync()) {
     return { createdCount: 0, removedCount: 0 };
@@ -39,25 +47,51 @@ const runSyncFinancialRemindersForUser = async (
   let defaultReminderDays = 3;
 
   const isDbConnected = mongoose.connection.readyState === 1;
-  if (isDbConnected || UserPreference.findOne !== mongoose.Model.findOne) {
-    const prefs = await UserPreference.findOne({ user: userId });
-    if (prefs?.notificationPreferences?.billReminders === false) {
-      return { createdCount: 0, removedCount: 0 };
-    }
-    if (Number.isInteger(prefs?.notificationPreferences?.defaultReminderDaysBefore)) {
-      defaultReminderDays = prefs.notificationPreferences.defaultReminderDaysBefore;
-    }
+  let prefs = null;
+  if (prefetched && prefetched.hasPrefs) {
+    prefs = prefetched.prefs;
+  } else if (isDbConnected || UserPreference.findOne !== mongoose.Model.findOne) {
+    prefs = await execLean(
+      UserPreference.findOne({ user: userId }),
+      'notificationPreferences'
+    );
   }
 
-  const goalsAvailable = isDbConnected || SavingsGoal.find !== mongoose.Model.find;
+  if (prefs?.notificationPreferences?.billReminders === false) {
+    return { createdCount: 0, removedCount: 0 };
+  }
+  if (Number.isInteger(prefs?.notificationPreferences?.defaultReminderDaysBefore)) {
+    defaultReminderDays = prefs.notificationPreferences.defaultReminderDaysBefore;
+  }
+
+  const goalsAvailable =
+    prefetched && typeof prefetched.goalsAvailable === 'boolean'
+      ? prefetched.goalsAvailable
+      : isDbConnected || SavingsGoal.find !== mongoose.Model.find;
 
   const [rawBills, rawGoals, rawExisting] = await Promise.all([
-    BillSubscription.find({ user: userId }),
-    goalsAvailable ? SavingsGoal.find({ user: userId }) : Promise.resolve([]),
-    Notification.find({
-      user: userId,
-      type: { $in: ['bill_reminder', 'goal_reminder'] },
-    }),
+    prefetched && Array.isArray(prefetched.bills)
+      ? Promise.resolve(prefetched.bills)
+      : execLean(
+          BillSubscription.find({ user: userId }),
+          '_id name kind amount category dueDate reminderDaysBefore status'
+        ),
+    prefetched && Array.isArray(prefetched.goals)
+      ? Promise.resolve(prefetched.goals)
+      : goalsAvailable
+        ? execLean(
+            SavingsGoal.find({ user: userId }),
+            '_id name targetAmount savedAmount targetDate category'
+          )
+        : Promise.resolve([]),
+    prefetched && Array.isArray(prefetched.notifications)
+      ? Promise.resolve(prefetched.notifications)
+      : execLean(
+          Notification.find({
+            user: userId,
+            type: { $in: ['bill_reminder', 'goal_reminder'] },
+          })
+        ),
   ]);
 
   const bills = Array.isArray(rawBills) ? rawBills.map(toPlain) : [];
@@ -198,37 +232,66 @@ const runSyncFinancialRemindersForUser = async (
     }
   }
 
-  let removedCount = 0;
-
-  if (orphanedIds.length > 0) {
-    const res = await Notification.deleteMany({
-      user: userId,
-      _id: { $in: orphanedIds },
-    });
-    removedCount += Number(res?.deletedCount ?? orphanedIds.length);
-  }
-
-  if (staleActiveIds.length > 0) {
-    const res = await Notification.deleteMany({
-      user: userId,
-      _id: { $in: staleActiveIds },
-      isDismissed: false,
-    });
-    removedCount += Number(res?.deletedCount ?? 0);
-  }
-
   const existingKeys = new Set(existingReminders.map((n) => n.reminderKey));
+  const remindersToCreate = desiredReminders.filter(
+    (reminder) => !existingKeys.has(reminder.reminderKey)
+  );
+
+  let removedCount = 0;
   let createdCount = 0;
 
-  for (const reminder of desiredReminders) {
-    if (existingKeys.has(reminder.reminderKey)) continue;
+  if (isModelMethodAvailable(Notification, 'bulkWrite')) {
+    const bulkOps = [];
+    if (orphanedIds.length > 0) {
+      bulkOps.push({
+        deleteMany: { filter: { user: userId, _id: { $in: orphanedIds } } },
+      });
+    }
+    if (staleActiveIds.length > 0) {
+      bulkOps.push({
+        deleteMany: {
+          filter: {
+            user: userId,
+            _id: { $in: staleActiveIds },
+            isDismissed: false,
+          },
+        },
+      });
+    }
+    for (const reminder of remindersToCreate) {
+      bulkOps.push({ insertOne: { document: reminder } });
+    }
+    if (bulkOps.length > 0) {
+      const bulkRes = await executeBulkWriteIgnoreDuplicates(Notification, bulkOps);
+      removedCount = bulkRes.deletedCount;
+      createdCount = bulkRes.insertedCount;
+    }
+  } else {
+    if (orphanedIds.length > 0) {
+      const res = await Notification.deleteMany({
+        user: userId,
+        _id: { $in: orphanedIds },
+      });
+      removedCount += Number(res?.deletedCount ?? orphanedIds.length);
+    }
 
-    try {
-      await Notification.create(reminder);
-      createdCount += 1;
-    } catch (error) {
-      if (error?.code !== 11000) {
-        throw error;
+    if (staleActiveIds.length > 0) {
+      const res = await Notification.deleteMany({
+        user: userId,
+        _id: { $in: staleActiveIds },
+        isDismissed: false,
+      });
+      removedCount += Number(res?.deletedCount ?? 0);
+    }
+
+    for (const reminder of remindersToCreate) {
+      try {
+        await Notification.create(reminder);
+        createdCount += 1;
+      } catch (error) {
+        if (error?.code !== 11000) {
+          throw error;
+        }
       }
     }
   }
@@ -246,6 +309,6 @@ export const syncFinancialRemindersForUser = (
   return reminderCoordinator.run(
     userId,
     [userId, referenceDate],
-    runSyncFinancialRemindersForUser
+    syncFinancialRemindersCore
   );
 };

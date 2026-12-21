@@ -7,12 +7,15 @@ import NetWorthItem from '../models/NetWorthItem.js';
 import RecurringTransaction from '../models/RecurringTransaction.js';
 import UserPreference from '../models/UserPreference.js';
 import {
+  SAFETY_REFUSAL_RESULT,
   analyzeSpendingPatterns,
   answerFinancialQuery,
   buildPersonalizedRecommendations,
+  isSafetyRefusalQuestion,
 } from '../services/aiAssistantService.js';
 import { isPlainObject, parseRequiredString } from '../utils/validation.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 
 const REC_ID_PATTERN = /^[A-Za-z0-9._:-]+$/;
 
@@ -27,14 +30,38 @@ const fetchUserFinancialContext = async (userId) => {
     recurringRules,
     preferences,
   ] = await Promise.all([
-    Transaction.find({ user: userId }),
-    Budget.find({ user: userId }),
-    SavingsGoal.find({ user: userId }),
-    BillSubscription.find({ user: userId }),
-    DebtAccount.find({ user: userId }),
-    NetWorthItem.find({ user: userId }),
-    RecurringTransaction.find({ user: userId }),
-    UserPreference.findOne({ user: userId }),
+    execLean(
+      Transaction.find({ user: userId }),
+      '_id name amount category type date'
+    ),
+    execLean(
+      Budget.find({ user: userId }),
+      '_id period scope category amount'
+    ),
+    execLean(
+      SavingsGoal.find({ user: userId }),
+      '_id name targetAmount savedAmount'
+    ),
+    execLean(
+      BillSubscription.find({ user: userId }),
+      '_id amount billingFrequency dueDate status recurringRule'
+    ),
+    execLean(
+      DebtAccount.find({ user: userId }),
+      '_id name status principalBalance interestRate minimumPayment'
+    ),
+    execLean(
+      NetWorthItem.find({ user: userId }),
+      'itemType value valuationType'
+    ),
+    execLean(
+      RecurringTransaction.find({ user: userId }),
+      '_id status type amount frequency'
+    ),
+    execLean(
+      UserPreference.findOne({ user: userId }),
+      'dismissedRecommendationIds'
+    ),
   ]);
 
   return {
@@ -45,6 +72,47 @@ const fetchUserFinancialContext = async (userId) => {
     debts: Array.isArray(debts) ? debts : [],
     netWorthItems: Array.isArray(netWorthItems) ? netWorthItems : [],
     recurringRules: Array.isArray(recurringRules) ? recurringRules : [],
+    preferences: preferences || null,
+  };
+};
+
+// Insights only uses transactions, budgets, goals, bills, debts, and preferences
+// (never NetWorthItem or RecurringTransaction).
+const fetchAiInsightsContext = async (userId) => {
+  const [transactions, budgets, goals, bills, debts, preferences] =
+    await Promise.all([
+      execLean(
+        Transaction.find({ user: userId }),
+        '_id name amount category type date'
+      ),
+      execLean(
+        Budget.find({ user: userId }),
+        '_id period scope category amount'
+      ),
+      execLean(
+        SavingsGoal.find({ user: userId }),
+        '_id name targetAmount savedAmount'
+      ),
+      execLean(
+        BillSubscription.find({ user: userId }),
+        '_id amount billingFrequency dueDate status'
+      ),
+      execLean(
+        DebtAccount.find({ user: userId }),
+        '_id name status principalBalance interestRate'
+      ),
+      execLean(
+        UserPreference.findOne({ user: userId }),
+        'dismissedRecommendationIds'
+      ),
+    ]);
+
+  return {
+    transactions: Array.isArray(transactions) ? transactions : [],
+    budgets: Array.isArray(budgets) ? budgets : [],
+    goals: Array.isArray(goals) ? goals : [],
+    bills: Array.isArray(bills) ? bills : [],
+    debts: Array.isArray(debts) ? debts : [],
     preferences: preferences || null,
   };
 };
@@ -67,6 +135,22 @@ export const queryAiAssistant = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: parsedQuestion.error,
+      });
+    }
+
+    // Check safety refusal BEFORE issuing any database queries
+    if (isSafetyRefusalQuestion(parsedQuestion.value)) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          question: parsedQuestion.value,
+          ...SAFETY_REFUSAL_RESULT,
+          supportingMetrics: {},
+          providerMode: 'deterministic_local_engine',
+          externalLlmActive: false,
+          safetyDisclosure:
+            'Answers are computed deterministically on the PaisaPath server strictly from your authenticated records (no external LLM calls) and are for informational purposes only.',
+        },
       });
     }
 
@@ -100,7 +184,7 @@ export const queryAiAssistant = async (req, res) => {
 // GET /api/ai/insights
 export const getAiInsights = async (req, res) => {
   try {
-    const context = await fetchUserFinancialContext(req.user._id);
+    const context = await fetchAiInsightsContext(req.user._id);
     const dismissedIds = Array.isArray(
       context.preferences?.dismissedRecommendationIds
     )
@@ -161,7 +245,10 @@ export const dismissAiRecommendation = async (req, res) => {
       });
     }
 
-    const existing = await UserPreference.findOne({ user: req.user._id });
+    const existing = await execLean(
+      UserPreference.findOne({ user: req.user._id }),
+      'dismissedRecommendationIds'
+    );
     const currentList = Array.isArray(existing?.dismissedRecommendationIds)
       ? existing.dismissedRecommendationIds
       : [];

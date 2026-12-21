@@ -4,6 +4,7 @@ import DebtAccount from '../models/DebtAccount.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 import { createPerUserSyncCoordinator } from '../utils/syncCoordinator.js';
 import {
   isPlainObject,
@@ -74,12 +75,19 @@ export const computeNetWorthSummary = (items = [], debts = []) => {
 };
 
 const SNAPSHOT_UPSERT_MAX_ATTEMPTS = 3;
+export const MAX_NET_WORTH_SNAPSHOT_HISTORY = 365;
 
 const runUpsertTodaySnapshot = async (userId) => {
   for (let attempt = 1; attempt <= SNAPSHOT_UPSERT_MAX_ATTEMPTS; attempt += 1) {
     const [items, debts] = await Promise.all([
-      NetWorthItem.find({ user: userId }),
-      DebtAccount.find({ user: userId }),
+      execLean(
+        NetWorthItem.find({ user: userId }),
+        'itemType value valuationType'
+      ),
+      execLean(
+        DebtAccount.find({ user: userId, status: 'active' }),
+        'status principalBalance'
+      ),
     ]);
 
     const summary = computeNetWorthSummary(
@@ -124,15 +132,33 @@ export const upsertTodaySnapshot = (userId) =>
 // GET /api/net-worth
 export const getNetWorthOverview = async (req, res) => {
   try {
+    const descSnapQuery = NetWorthSnapshot.find({ user: req.user._id }).sort({
+      snapshotDate: -1,
+    });
+    const useBoundedHistory = typeof descSnapQuery?.limit === 'function';
+
     const [rawItems, rawDebts, rawSnapshots] = await Promise.all([
-      NetWorthItem.find({ user: req.user._id }).sort({ createdAt: -1 }),
-      DebtAccount.find({ user: req.user._id }),
-      NetWorthSnapshot.find({ user: req.user._id }).sort({ snapshotDate: 1 }),
+      execLean(NetWorthItem.find({ user: req.user._id }).sort({ createdAt: -1 })),
+      execLean(
+        DebtAccount.find({ user: req.user._id }),
+        '_id status principalBalance'
+      ),
+      execLean(
+        useBoundedHistory
+          ? descSnapQuery.limit(MAX_NET_WORTH_SNAPSHOT_HISTORY)
+          : NetWorthSnapshot.find({ user: req.user._id }).sort({
+              snapshotDate: 1,
+            })
+      ),
     ]);
 
     const items = Array.isArray(rawItems) ? rawItems : [];
     const debts = Array.isArray(rawDebts) ? rawDebts : [];
-    const snapshots = Array.isArray(rawSnapshots) ? rawSnapshots : [];
+    const snapshots = Array.isArray(rawSnapshots)
+      ? useBoundedHistory
+        ? [...rawSnapshots].reverse()
+        : rawSnapshots
+      : [];
     const summary = computeNetWorthSummary(items, debts);
 
     return res.status(200).json({

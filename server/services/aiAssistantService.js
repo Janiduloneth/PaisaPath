@@ -254,6 +254,20 @@ export const buildPersonalizedRecommendations = ({
   return recommendations.filter((rec) => !dismissedSet.has(rec.id));
 };
 
+const SAFETY_REFUSAL_PATTERN =
+  /\b(transfer money|send money|pay my bill automatically|execute trade|buy stock|withdraw|move funds)\b/i;
+
+export const isSafetyRefusalQuestion = (question) =>
+  SAFETY_REFUSAL_PATTERN.test(String(question || '').trim().toLowerCase());
+
+export const SAFETY_REFUSAL_RESULT = Object.freeze({
+  intent: 'safety_refusal',
+  answer:
+    'For your security, PaisaPath AI cannot transfer money, execute payments, or modify accounts automatically. You can review and confirm transactions directly inside Transactions, Bills & Subs, or Savings Goals.',
+  supportingMetrics: Object.freeze({}),
+  uncertaintyNote: 'No account action was performed.',
+});
+
 // Strictly grounded natural-language financial query handler (authenticated user's data ONLY)
 export const answerFinancialQuery = ({
   question,
@@ -270,17 +284,10 @@ export const answerFinancialQuery = ({
   const lower = q.toLowerCase();
 
   // Safety guard: refuse automatic money movement / unauthorized transaction execution
-  if (
-    /\b(transfer money|send money|pay my bill automatically|execute trade|buy stock|withdraw|move funds)\b/i.test(
-      lower
-    )
-  ) {
+  if (isSafetyRefusalQuestion(lower)) {
     return {
-      intent: 'safety_refusal',
-      answer:
-        'For your security, PaisaPath AI cannot transfer money, execute payments, or modify accounts automatically. You can review and confirm transactions directly inside Transactions, Bills & Subs, or Savings Goals.',
+      ...SAFETY_REFUSAL_RESULT,
       supportingMetrics: {},
-      uncertaintyNote: 'No account action was performed.',
     };
   }
 

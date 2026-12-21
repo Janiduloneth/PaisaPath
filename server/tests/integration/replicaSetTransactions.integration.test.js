@@ -1054,6 +1054,150 @@ describe('Phase 2A/2C/2D Real MongoDB Replica-Set ACID Transactions & Financial 
     assert.equal(afterDismiss.body.count, 0);
     const storedAlert = await Notification.findById(alertId);
     assert.equal(storedAlert.isDismissed, true);
+
+    // 7. Stage 3B-2: Real MongoDB aggregation + bounded 6-month financial intelligence,
+    // 12-occurrence recurring batch insertMany concurrency, and explain('executionStats') IXSCAN checks
+    const scaleUser = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/auth/register',
+        body: { name: 'Scale User', email: 'scale.user@example.com', password: 'Password123' },
+      })
+    ).body;
+    const scaleToken = scaleUser.token;
+    const scaleUserId = scaleUser.user.id;
+
+    // 7a. Older 18-month-ago income (outside 6-month window) + current expense -> exact all-time currentBalance via $group
+    const oldDate = new Date(Date.now() - 540 * 24 * 60 * 60 * 1000);
+    await Transaction.create([
+      {
+        user: scaleUserId,
+        name: 'Historical Bonus',
+        amount: 100000,
+        category: 'Salary',
+        type: 'income',
+        date: oldDate,
+      },
+      {
+        user: scaleUserId,
+        name: 'Recent Groceries',
+        amount: 12000,
+        category: 'Food',
+        type: 'expense',
+        date: new Date(),
+      },
+    ]);
+
+    const fiScaleRes = await invokeApp(app, {
+      url: '/api/financial-intelligence',
+      headers: { Authorization: `Bearer ${scaleToken}` },
+    });
+    assert.equal(fiScaleRes.status, 200);
+    // Exact all-time balance (100,000 - 12,000 = 88,000) via real MongoDB $group aggregation
+    assert.equal(fiScaleRes.body.data.cashFlowForecast.currentBalance, 88000);
+    // Recent 6-month series only includes the 12,000 expense, NOT the 18-month-old 100,000 income
+    const sixMonthIncomeTotal = fiScaleRes.body.data.monthlySeries.reduce(
+      (s, m) => s + m.income,
+      0
+    );
+    assert.equal(sixMonthIncomeTotal, 0);
+
+    // 7b. Real MongoDB 12-occurrence recurring batch insertMany under concurrent triggers
+    const twelveDaysAgo = new Date(Date.now() - 11 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const createdRule = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/recurring-transactions',
+        headers: { Authorization: `Bearer ${scaleToken}` },
+        body: {
+          name: 'Daily Commute',
+          amount: 200,
+          category: 'Transport',
+          type: 'expense',
+          frequency: 'daily',
+          startDate: twelveDaysAgo,
+        },
+      })
+    ).body.data;
+    assert.ok(createdRule._id);
+
+    // Concurrent process calls must remain strictly idempotent with zero duplicates
+    const [pA, pB] = await Promise.all([
+      invokeApp(app, {
+        method: 'POST',
+        url: '/api/recurring-transactions/process',
+        headers: { Authorization: `Bearer ${scaleToken}` },
+      }),
+      invokeApp(app, {
+        method: 'POST',
+        url: '/api/recurring-transactions/process',
+        headers: { Authorization: `Bearer ${scaleToken}` },
+      }),
+    ]);
+    assert.equal(pA.status, 200);
+    assert.equal(pB.status, 200);
+    const generatedTxs = await Transaction.find({
+      user: scaleUserId,
+      recurringRule: createdRule._id,
+    }).lean();
+    const updatedRule = await RecurringTransaction.findById(createdRule._id).lean();
+    assert.ok(generatedTxs.length >= 11 && generatedTxs.length <= 13);
+    assert.equal(updatedRule.occurrenceCount, generatedTxs.length);
+
+    // 7c. Real MongoDB explain('executionStats') verification for bounded transfer top-20 & recurring due-rule IXSCAN
+    const accA = await Account.create({
+      user: scaleUserId,
+      name: 'Main Bank',
+      accountType: 'bank',
+      currency: 'LKR',
+      balance: 100000,
+    });
+    const accB = await Account.create({
+      user: scaleUserId,
+      name: 'Cash Wallet',
+      accountType: 'cash',
+      currency: 'LKR',
+      balance: 10000,
+    });
+    await AccountTransfer.insertMany(
+      Array.from({ length: 25 }, (_, i) => ({
+        user: scaleUserId,
+        fromAccount: accA._id,
+        toAccount: accB._id,
+        amount: 100 + i,
+        fromCurrency: 'LKR',
+        convertedAmount: 100 + i,
+        toCurrency: 'LKR',
+        exchangeRate: 1,
+        transferDate: `2026-12-${String((i % 25) + 1).padStart(2, '0')}`,
+      }))
+    );
+
+    const accListRes = await invokeApp(app, {
+      url: '/api/accounts',
+      headers: { Authorization: `Bearer ${scaleToken}` },
+    });
+    assert.equal(accListRes.status, 200);
+    assert.equal(accListRes.body.summary.transfersCount, 25);
+    assert.equal(accListRes.body.transfers.length, 20);
+
+    const transferExplain = await AccountTransfer.find({ user: scaleUserId })
+      .sort({ transferDate: -1, createdAt: -1 })
+      .limit(20)
+      .explain('executionStats');
+    const transferPlanStr = JSON.stringify(transferExplain.queryPlanner?.winningPlan || {});
+    assert.match(transferPlanStr, /IXSCAN/);
+    assert.equal(transferExplain.executionStats?.nReturned, 20);
+
+    const recurringExplain = await RecurringTransaction.find({
+      user: scaleUserId,
+      status: 'active',
+      $or: [{ nextRunDate: null }, { nextRunDate: { $lte: todayKey } }],
+    }).explain('executionStats');
+    const recurringPlanStr = JSON.stringify(recurringExplain.queryPlanner?.winningPlan || {});
+    assert.match(recurringPlanStr, /IXSCAN/);
   });
 });
 

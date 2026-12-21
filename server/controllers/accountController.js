@@ -3,6 +3,7 @@ import Account from '../models/Account.js';
 import AccountTransfer from '../models/AccountTransfer.js';
 import Transaction from '../models/Transaction.js';
 import { sanitizeMongoMessage } from '../config/db.js';
+import { execLean, isModelMethodAvailable } from '../utils/queryHelpers.js';
 import {
   HttpAbortError,
   TransactionNotSupportedError,
@@ -126,16 +127,35 @@ export const createAccount = async (req, res) => {
   }
 };
 
+const RECENT_TRANSFERS_LIMIT = 20;
+
 // GET /api/accounts
 export const getAccounts = async (req, res) => {
   try {
-    const [rawAccounts, rawTransfers] = await Promise.all([
-      Account.find({ user: req.user._id }).sort({ createdAt: -1 }),
-      AccountTransfer.find({ user: req.user._id }).sort({ transferDate: -1, createdAt: -1 }),
+    const transferQuery = AccountTransfer.find({ user: req.user._id }).sort({
+      transferDate: -1,
+      createdAt: -1,
+    });
+    const useBoundedTransferFetch =
+      isModelMethodAvailable(AccountTransfer, 'countDocuments') &&
+      typeof transferQuery?.limit === 'function';
+
+    const [rawAccounts, countedTransfers, rawTransfers] = await Promise.all([
+      execLean(Account.find({ user: req.user._id }).sort({ createdAt: -1 })),
+      useBoundedTransferFetch
+        ? AccountTransfer.countDocuments({ user: req.user._id })
+        : Promise.resolve(null),
+      execLean(
+        useBoundedTransferFetch
+          ? transferQuery.limit(RECENT_TRANSFERS_LIMIT)
+          : transferQuery
+      ),
     ]);
 
     const accounts = Array.isArray(rawAccounts) ? rawAccounts : [];
     const transfers = Array.isArray(rawTransfers) ? rawTransfers : [];
+    const transfersCount =
+      typeof countedTransfers === 'number' ? countedTransfers : transfers.length;
 
     // Group balances by currency so multi-currency totals never mix units silently
     const balancesByCurrency = {};
@@ -152,11 +172,11 @@ export const getAccounts = async (req, res) => {
       count: accounts.length,
       summary: {
         accountsCount: accounts.length,
-        transfersCount: transfers.length,
+        transfersCount,
         balancesByCurrency,
       },
       data: accounts,
-      transfers: transfers.slice(0, 20),
+      transfers: transfers.slice(0, RECENT_TRANSFERS_LIMIT),
     });
   } catch (error) {
     console.error('GET ACCOUNTS ERROR:', sanitizeMongoMessage(error?.message));

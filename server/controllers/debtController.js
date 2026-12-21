@@ -9,6 +9,7 @@ import {
 } from '../utils/recurringDateUtils.js';
 import { roundCurrency, roundDecimal } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 import {
   HttpAbortError,
   TransactionNotSupportedError,
@@ -335,10 +336,12 @@ export const createDebtAccount = async (req, res) => {
 // GET /api/debts
 export const getDebtAccounts = async (req, res) => {
   try {
-    const rawDebts = await DebtAccount.find({ user: req.user._id }).sort({
-      status: 1,
-      interestRate: -1,
-    });
+    const rawDebts = await execLean(
+      DebtAccount.find({ user: req.user._id }).sort({
+        status: 1,
+        interestRate: -1,
+      })
+    );
 
     const todayKey = getColomboTodayKey();
     const enriched = (Array.isArray(rawDebts) ? rawDebts : []).map((d) =>

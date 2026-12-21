@@ -3,6 +3,7 @@ import Transaction from '../models/Transaction.js';
 import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
 import { processDueRecurringTransactions } from '../services/recurringTransactionService.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -177,7 +178,7 @@ export const getTransactions = async (req, res) => {
       ) {
         const [total, paginated] = await Promise.all([
           Transaction.countDocuments(filter),
-          queryObj.skip(startIndex).limit(limit),
+          execLean(queryObj.skip(startIndex).limit(limit)),
         ]);
         const safeItems = Array.isArray(paginated) ? paginated : [];
 
@@ -194,7 +195,7 @@ export const getTransactions = async (req, res) => {
         });
       }
 
-      const transactions = await queryObj;
+      const transactions = await execLean(queryObj);
       const list = Array.isArray(transactions) ? transactions : [];
       const total = list.length;
       const paginated = list.slice(startIndex, startIndex + limit);
@@ -212,7 +213,7 @@ export const getTransactions = async (req, res) => {
       });
     }
 
-    const transactions = await Transaction.find(filter).sort(sortSpec);
+    const transactions = await execLean(Transaction.find(filter).sort(sortSpec));
     const list = Array.isArray(transactions) ? transactions : [];
 
     return res.status(200).json({
@@ -240,10 +241,12 @@ export const getTransactionById = async (req, res) => {
       });
     }
 
-    const transaction = await Transaction.findOne({
-      _id: req.params.id,
-      user: req.user._id,
-    });
+    const transaction = await execLean(
+      Transaction.findOne({
+        _id: req.params.id,
+        user: req.user._id,
+      })
+    );
 
     if (!transaction) {
       return res.status(404).json({

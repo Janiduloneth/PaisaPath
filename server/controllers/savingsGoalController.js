@@ -5,6 +5,7 @@ import SavingsPlan from '../models/SavingsPlan.js';
 import { syncGoalMilestonesForUser } from '../services/goalMilestoneService.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import { execLean } from '../utils/queryHelpers.js';
 import {
   HttpAbortError,
   TransactionNotSupportedError,
@@ -182,9 +183,11 @@ export const createSavingsGoal = async (req, res) => {
 // Get all savings goals
 export const getSavingsGoals = async (req, res) => {
   try {
-    const goals = await SavingsGoal.find({
-      user: req.user._id,
-    }).sort({ createdAt: -1 });
+    const goals = await execLean(
+      SavingsGoal.find({
+        user: req.user._id,
+      }).sort({ createdAt: -1 })
+    );
 
     return res.status(200).json({
       success: true,
@@ -211,10 +214,12 @@ export const getSavingsGoalById = async (req, res) => {
       });
     }
 
-    const goal = await SavingsGoal.findOne({
-      _id: req.params.id,
-      user: req.user._id,
-    });
+    const goal = await execLean(
+      SavingsGoal.findOne({
+        _id: req.params.id,
+        user: req.user._id,
+      })
+    );
 
     if (!goal) {
       return res.status(404).json({
