@@ -55,7 +55,7 @@ describe('Phase 1 Pre-Launch Reliability, Schema Indexes & Extended CRUD Coverag
   });
 
   it('uses MongoDB-valid $type partialFilterExpressions with zero forbidden $ne operators', () => {
-    for (const model of [Transaction, Notification]) {
+    for (const model of [Transaction, Notification, AccountTransfer]) {
       const indexes = model.schema.indexes();
       for (const [, opts] of indexes) {
         if (opts?.partialFilterExpression) {

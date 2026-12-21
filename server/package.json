@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node --test tests/*.test.js",
+    "test:integration": "node --test --test-timeout=90000 tests/integration/*.test.js",
     "dev": "nodemon server.js",
     "start": "node server.js"
   },

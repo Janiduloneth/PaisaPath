@@ -12,6 +12,13 @@ import {
   parseDateKey,
 } from '../utils/recurringDateUtils.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
+import { sanitizeMongoMessage } from '../config/db.js';
+import {
+  HttpAbortError,
+  TransactionNotSupportedError,
+  parseIdempotencyKey,
+  runInMongoTransaction,
+} from '../utils/mongoTransaction.js';
 import {
   BILL_KINDS,
   isPlainObject,
@@ -325,33 +332,76 @@ export const createBill = async (req, res) => {
     }
 
     // Optional recurring payment integration for weekly/monthly/yearly bills & subscriptions
-    let linkedRecurringId = null;
-    if (
+    const shouldLinkRecurring =
       linkRecurring === true &&
-      ['weekly', 'monthly', 'yearly'].includes(parsedFrequency.value)
-    ) {
-      const recurringDoc = await RecurringTransaction.create({
-        user: req.user._id,
-        name: parsedName.value,
-        amount: parsedAmount.value,
-        category: parsedCategory.value,
-        type: 'expense',
-        frequency: parsedFrequency.value,
-        startDate: parsedDueDate.value,
-        endDate: null,
-        nextRunDate: parsedDueDate.value,
-        lastGeneratedDate: null,
-        occurrenceCount: 0,
-        status: 'active',
-        description:
-          parsedNotes.value ||
-          `Linked ${parsedKind.value}${parsedProvider.value ? ` (${parsedProvider.value})` : ''}`,
-      });
-      linkedRecurringId = recurringDoc._id;
-    }
+      ['weekly', 'monthly', 'yearly'].includes(parsedFrequency.value);
 
     let created;
-    try {
+    if (shouldLinkRecurring) {
+      const { result } = await runInMongoTransaction(async (session) => {
+        const recurringPayload = {
+          user: req.user._id,
+          name: parsedName.value,
+          amount: parsedAmount.value,
+          category: parsedCategory.value,
+          type: 'expense',
+          frequency: parsedFrequency.value,
+          startDate: parsedDueDate.value,
+          endDate: null,
+          nextRunDate: parsedDueDate.value,
+          lastGeneratedDate: null,
+          occurrenceCount: 0,
+          status: 'active',
+          description:
+            parsedNotes.value ||
+            `Linked ${parsedKind.value}${parsedProvider.value ? ` (${parsedProvider.value})` : ''}`,
+        };
+
+        const recurringDoc = session
+          ? (await RecurringTransaction.create([recurringPayload], { session }))[0]
+          : await RecurringTransaction.create(recurringPayload);
+
+        const billPayload = {
+          user: req.user._id,
+          name: parsedName.value,
+          kind: parsedKind.value,
+          provider: parsedProvider.value,
+          amount: parsedAmount.value,
+          category: parsedCategory.value,
+          billingFrequency: parsedFrequency.value,
+          dueDate: parsedDueDate.value,
+          anchorStartDate: parsedDueDate.value,
+          reminderDaysBefore: parsedReminderDays.value,
+          status: 'unpaid',
+          lastPaidDate: null,
+          paidCount: 0,
+          recurringRule: recurringDoc._id,
+          notes: parsedNotes.value,
+        };
+
+        try {
+          return session
+            ? (await BillSubscription.create([billPayload], { session }))[0]
+            : await BillSubscription.create(billPayload);
+        } catch (billCreateError) {
+          if (!session) {
+            try {
+              await RecurringTransaction.findOneAndDelete({
+                _id: recurringDoc._id,
+                user: req.user._id,
+              });
+            } catch (cleanupErr) {
+              console.error(
+                'ORPHAN RECURRING CLEANUP ERROR:',
+                sanitizeMongoMessage(cleanupErr?.message)
+              );
+            }
+          }
+          throw billCreateError;
+        }
+      });
+      created = result;
+    } else {
       created = await BillSubscription.create({
         user: req.user._id,
         name: parsedName.value,
@@ -366,21 +416,9 @@ export const createBill = async (req, res) => {
         status: 'unpaid',
         lastPaidDate: null,
         paidCount: 0,
-        recurringRule: linkedRecurringId,
+        recurringRule: null,
         notes: parsedNotes.value,
       });
-    } catch (billCreateError) {
-      if (linkedRecurringId) {
-        try {
-          await RecurringTransaction.findOneAndDelete({
-            _id: linkedRecurringId,
-            user: req.user._id,
-          });
-        } catch (cleanupErr) {
-          console.error('ORPHAN RECURRING CLEANUP ERROR:', cleanupErr.message);
-        }
-      }
-      throw billCreateError;
     }
 
     const todayKey = getColomboTodayKey();
@@ -649,9 +687,9 @@ export const updateBill = async (req, res) => {
 };
 
 // Mark a bill or subscription as paid:
-// - Optionally records an expense transaction (default true) & syncs budget alerts.
-// - For recurring bills/subscriptions, advances dueDate to the next cycle cleanly.
-// - For one-time bills, marks status = 'paid'.
+// - Atomically updates bill status/dueDate and creates the expense transaction (when recordTransaction !== false)
+//   inside a MongoDB multi-document transaction where supported, with explicit compensating rollback in standalone fallback.
+// - Prevents double-clicks, concurrent cycle double-advances, and duplicate expense transactions.
 export const markBillPaid = async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) {
@@ -668,93 +706,240 @@ export const markBillPaid = async (req, res) => {
       });
     }
 
+    const parsedIdempotency = parseIdempotencyKey(req);
+    if (parsedIdempotency.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedIdempotency.error,
+      });
+    }
+    const idempotencyKey = parsedIdempotency.value;
+
+    let expectedDueDate = null;
+    if (req.body?.expectedDueDate !== undefined && req.body.expectedDueDate !== null) {
+      const parsedExpected = parseDateKeyString(
+        req.body.expectedDueDate,
+        'Expected due date',
+        { allowNull: false }
+      );
+      if (parsedExpected.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedExpected.error,
+        });
+      }
+      expectedDueDate = parsedExpected.value;
+    }
+
     const recordTransaction = req.body?.recordTransaction !== false;
     const todayKey = getColomboTodayKey();
 
-    const bill = await BillSubscription.findOne({
+    // Snapshot the target cycle BEFORE entering withTransaction so concurrent double-clicks
+    // on recurring bills cannot retry onto the next billing cycle and double-pay.
+    const initialBill = await BillSubscription.findOne({
       _id: req.params.id,
       user: req.user._id,
     });
 
-    if (!bill) {
+    if (!initialBill) {
       return res.status(404).json({
         success: false,
         message: 'Bill or subscription not found.',
       });
     }
 
-    if (bill.billingFrequency === 'one_time' && bill.status === 'paid') {
+    if (initialBill.billingFrequency === 'one_time' && initialBill.status === 'paid') {
       return res.status(400).json({
         success: false,
         message: 'This bill is already marked as paid.',
       });
     }
 
-    const isRecurring = bill.billingFrequency !== 'one_time';
-    const nextDueDate = isRecurring
-      ? computeNextBillingDueDate(
-          bill.anchorStartDate,
-          bill.dueDate,
-          bill.billingFrequency
-        )
-      : bill.dueDate;
-
-    // Atomically transition bill state BEFORE creating expense to prevent double-click duplicates
-    const updateFilter = isRecurring
-      ? { _id: req.params.id, user: req.user._id }
-      : { _id: req.params.id, user: req.user._id, status: 'unpaid' };
-
-    const updated = await BillSubscription.findOneAndUpdate(
-      updateFilter,
-      {
-        $set: {
-          status: isRecurring ? 'unpaid' : 'paid',
-          dueDate: nextDueDate || bill.dueDate,
-          lastPaidDate: todayKey,
-          paidCount: (Number(bill.paidCount) || 0) + 1,
-        },
-      },
-      { new: true }
-    );
-
-    if (!updated) {
+    if (expectedDueDate && initialBill.dueDate !== expectedDueDate) {
       return res.status(409).json({
         success: false,
-        message: 'This bill has already been marked as paid.',
+        duplicate: true,
+        message: 'This billing cycle has already been updated.',
       });
     }
 
-    let createdTransaction = null;
-    if (recordTransaction) {
-      createdTransaction = await Transaction.create({
-        user: req.user._id,
-        name: bill.name,
-        amount: bill.amount,
-        category: bill.category,
-        type: 'expense',
-        date: dateKeyToTransactionDate(todayKey),
-        description:
-          bill.notes ||
-          `${bill.kind === 'subscription' ? 'Subscription' : 'Bill'} payment (due ${bill.dueDate})`,
-      });
+    const targetDueDate = initialBill.dueDate;
+    const targetPaidCount = Number(initialBill.paidCount) || 0;
+    const isRecurring = initialBill.billingFrequency !== 'one_time';
+    const nextDueDate = isRecurring
+      ? computeNextBillingDueDate(
+          initialBill.anchorStartDate,
+          targetDueDate,
+          initialBill.billingFrequency
+        )
+      : targetDueDate;
 
+    const billPaymentKey = idempotencyKey ? `idem:${idempotencyKey}` : null;
+    const canQueryTx =
+      mongoose.connection.readyState === 1 ||
+      Transaction.findOne !== mongoose.Model.findOne;
+
+    const { result, atomic, executionMode } = await runInMongoTransaction(
+      async (session) => {
+        const findOpts = session ? { session } : undefined;
+        const updateOpts = session ? { new: true, session } : { new: true };
+
+        if (billPaymentKey && recordTransaction && canQueryTx) {
+          const existingPaymentTx = await Transaction.findOne(
+            {
+              user: req.user._id,
+              billSubscription: initialBill._id,
+              billPaymentKey,
+            },
+            null,
+            findOpts
+          );
+          if (existingPaymentTx) {
+            throw new HttpAbortError(
+              409,
+              'This bill payment has already been recorded.',
+              { duplicate: true, transaction: existingPaymentTx }
+            );
+          }
+        }
+
+        // Optimistic concurrency guard for BOTH one-time and recurring bills
+        const updateFilter = isRecurring
+          ? {
+              _id: req.params.id,
+              user: req.user._id,
+              dueDate: targetDueDate,
+              paidCount: targetPaidCount,
+            }
+          : {
+              _id: req.params.id,
+              user: req.user._id,
+              status: 'unpaid',
+              paidCount: targetPaidCount,
+            };
+
+        const updated = await BillSubscription.findOneAndUpdate(
+          updateFilter,
+          {
+            $set: {
+              status: isRecurring ? 'unpaid' : 'paid',
+              dueDate: nextDueDate || targetDueDate,
+              lastPaidDate: todayKey,
+              paidCount: targetPaidCount + 1,
+            },
+          },
+          updateOpts
+        );
+
+        if (!updated) {
+          throw new HttpAbortError(
+            409,
+            'This bill has already been marked as paid.',
+            { duplicate: true }
+          );
+        }
+
+        let createdTransaction = null;
+        if (recordTransaction) {
+          const txPayload = {
+            user: req.user._id,
+            name: initialBill.name,
+            amount: initialBill.amount,
+            category: initialBill.category,
+            type: 'expense',
+            date: dateKeyToTransactionDate(todayKey),
+            description:
+              initialBill.notes ||
+              `${initialBill.kind === 'subscription' ? 'Subscription' : 'Bill'} payment (due ${targetDueDate})`,
+            billSubscription: initialBill._id,
+            ...(billPaymentKey ? { billPaymentKey } : {}),
+          };
+
+          try {
+            createdTransaction = session
+              ? (await Transaction.create([txPayload], { session }))[0]
+              : await Transaction.create(txPayload);
+          } catch (txCreateError) {
+            // Inside an ACID MongoDB transaction, aborting rolls back BillSubscription automatically.
+            // In explicit standalone/stub fallback mode, revert the bill state explicitly.
+            if (!session) {
+              try {
+                await BillSubscription.findOneAndUpdate(
+                  { _id: req.params.id, user: req.user._id },
+                  {
+                    $set: {
+                      status: initialBill.status,
+                      dueDate: targetDueDate,
+                      lastPaidDate: initialBill.lastPaidDate ?? null,
+                      paidCount: targetPaidCount,
+                    },
+                  }
+                );
+              } catch (rollbackError) {
+                console.error(
+                  'BILL PAYMENT ROLLBACK ERROR:',
+                  sanitizeMongoMessage(rollbackError?.message)
+                );
+              }
+            }
+            throw txCreateError;
+          }
+        }
+
+        return { updated, createdTransaction };
+      }
+    );
+
+    if (recordTransaction) {
       try {
         await syncBudgetAlertsForUser(req.user._id);
       } catch (syncError) {
-        console.error('BILL PAYMENT ALERT SYNC ERROR:', syncError.message);
+        console.error(
+          'BILL PAYMENT ALERT SYNC ERROR:',
+          sanitizeMongoMessage(syncError?.message)
+        );
       }
     }
 
     return res.status(200).json({
       success: true,
       message: isRecurring
-        ? `Payment recorded and next due date advanced to ${updated.dueDate}.`
+        ? `Payment recorded and next due date advanced to ${result.updated.dueDate}.`
         : 'Bill marked as paid.',
-      transaction: createdTransaction,
-      data: enrichBillItem(updated, todayKey),
+      transaction: result.createdTransaction,
+      data: enrichBillItem(result.updated, todayKey),
+      meta: { atomic, executionMode },
     });
   } catch (error) {
-    console.error('PAY BILL ERROR:', error.message);
+    if (error instanceof HttpAbortError) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+        ...error.extra,
+      });
+    }
+
+    if (error instanceof TransactionNotSupportedError) {
+      console.error(
+        'PAY BILL TRANSACTION POLICY ERROR:',
+        sanitizeMongoMessage(error.message)
+      );
+      return res.status(503).json({
+        success: false,
+        message:
+          'Transactional storage is currently unavailable. Bill payment was not applied.',
+      });
+    }
+
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        duplicate: true,
+        message: 'This bill payment has already been recorded.',
+      });
+    }
+
+    console.error('PAY BILL ERROR:', sanitizeMongoMessage(error?.message));
 
     return res.status(500).json({
       success: false,
@@ -794,7 +979,7 @@ export const markBillUnpaid = async (req, res) => {
 
     const decrementedCount = Math.max(0, (Number(bill.paidCount) || 0) - 1);
     const updated = await BillSubscription.findOneAndUpdate(
-      { _id: req.params.id, user: req.user._id },
+      { _id: req.params.id, user: req.user._id, status: 'paid' },
       {
         $set: {
           status: 'unpaid',
@@ -804,6 +989,13 @@ export const markBillUnpaid = async (req, res) => {
       },
       { new: true }
     );
+
+    if (!updated) {
+      return res.status(409).json({
+        success: false,
+        message: 'This bill has already been reverted to unpaid.',
+      });
+    }
 
     return res.status(200).json({
       success: true,

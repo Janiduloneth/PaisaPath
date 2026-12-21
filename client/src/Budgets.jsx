@@ -450,7 +450,7 @@ function Budgets({
               </div>
             </div>
 
-            {formError && <p className="form-error">{formError}</p>}
+            {formError && <p className="form-error" role="alert">{formError}</p>}
 
             <div className="budget-form-actions">
               <button
@@ -481,7 +481,7 @@ function Budgets({
 
         {loadError && (
           <div className="budget-load-error">
-            <p className="form-error">{loadError}</p>
+            <p className="form-error" role="alert">{loadError}</p>
             {onRefreshBudgets && (
               <button
                 type="button"

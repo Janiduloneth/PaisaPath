@@ -56,6 +56,18 @@ const transactionSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Optional links for idempotent bill/subscription payment expense generation (backward-compatible)
+    billSubscription: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'BillSubscription',
+      default: null,
+    },
+
+    billPaymentKey: {
+      type: String,
+      default: null,
+    },
+
     // Optional Phase 7 multi-account & multi-currency metadata (backward-compatible)
     account: {
       type: mongoose.Schema.Types.ObjectId,
@@ -102,6 +114,18 @@ transactionSchema.index(
     partialFilterExpression: {
       recurringRule: { $type: 'objectId' },
       occurrenceKey: { $type: 'string', $gt: '' },
+    },
+  }
+);
+
+// Prevent duplicate expense transactions for the same bill payment idempotency key
+transactionSchema.index(
+  { user: 1, billSubscription: 1, billPaymentKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      billSubscription: { $type: 'objectId' },
+      billPaymentKey: { $type: 'string', $gt: '' },
     },
   }
 );

@@ -145,16 +145,31 @@
      - Deferred any database-wide `Decimal128` (or integer minor-unit) ledger migration to a dedicated explicitly approved v2 ledger phase with dual-read Mongoose getters/setters, `$toDecimal` Atlas migration script, staging backup/restore verification, and `toJSON` numeric compatibility serialization.
    - **Regression Tests Added:** 3 new backend test cases in `server/tests/financialAccuracy.test.js` (`84 / 84` backend tests passing) + expanded large-number/negative-symmetry assertions in `client/tests/formatAndExport.test.js` (`4 / 4` client tests passing).
 
+9. **Master Development Mission — Phase 2: Transactional Reliability & Automated Frontend Testing:**
+   - **Phase 2A — MongoDB Multi-Document ACID Transactions & Standalone Compatibility:**
+     - Verified live Atlas topology read-only (zero writes, zero secret exposure): 3-node `ReplicaSetWithPrimary` (`supportsTransactions: true`).
+     - Added `server/utils/mongoTransaction.js` (`getMongoTopologyInfo`, `runInMongoTransaction`, `parseIdempotencyKey`, `HttpAbortError`, `TransactionNotSupportedError`, `maxCommitTimeMS: 10000`).
+     - Upgraded `accountController.js` (`POST /api/accounts/transfer`) and `billController.js` (`PATCH /api/bills/:id/pay`, `POST /api/bills` with `linkRecurring: true`, `PATCH /api/bills/:id/unpaid`) to execute inside real `session.withTransaction()` ACID transactions with partial unique idempotency indexes on `AccountTransfer(user, idempotencyKey)` and `Transaction(user, billSubscription, billPaymentKey)`, optimistic concurrency guards (`balance`, `dueDate`/`paidCount`/`status`), sequential session operations (caught & fixed a real MongoDB 8.2 concurrent-`Promise.all`-on-shared-`ClientSession` bug during replica-set testing), and explicit standalone fallback refusal (`503`) in production.
+     - Updated `server/app.js` (CORS `Idempotency-Key` allowed header + non-sensitive `transactionsSupported` boolean on `/api/health` and `/api/health/ready`) and wired client-side `idempotencyKey` (`AdvancedFinance.jsx`) + `expectedDueDate` (`BillsSubscriptions.jsx`, `client/src/api/api.js`) + `role="alert"` error semantics (`App.jsx`, `Budgets.jsx`, `AdvancedFinance.jsx`).
+   - **Phase 2B — Automated React Component Testing Suite (Vitest 5.1.2 + React Testing Library 16.3.3 + jsdom):**
+     - Configured Vitest in `client/vite.config.js` and wired `npm --prefix client test` to run both `test:unit` (`4` utility tests) and `test:components` (`14` React component tests).
+     - Added 6 focused, semantic component test suites in `client/tests/components/`: `TransactionsForm.test.jsx`, `Budgets.test.jsx`, `AccountsTransfers.test.jsx`, `Reports.test.jsx`, `Settings.test.jsx`, and `FinancialSummaryComponents.test.jsx` covering rendering, interactions, validation, invalid financial values, submissions, API errors, loading/empty states, `role="alert"` accessibility, and `ConfirmDialog` (`role="alertdialog"`) flows.
+   - **Phase 2C & 2D — Isolated Replica-Set ACID Integration, Concurrency & Security Suite:**
+     - Added `server/tests/transactionalReliability.test.js` (`5` offline policy, rollback, idempotency, security, and reconciliation tests) and `server/tests/integration/replicaSetTransactions.integration.test.js` (`npm --prefix server run test:integration`, `--test-timeout=90000`, `--logpath` pipe-deadlock fix, bounded timeouts, and idempotent cleanup).
+     - Verified in `3.68s` against real ephemeral local MongoDB `8.2.7` (`rs0` replica set + standalone `mongod`): real ACID commits/rollbacks on transfers & bill payments, 5-way concurrent distinct transfers (0 lost updates), 5-way concurrent duplicate transfer & recurring bill races (`1` winner / `4 × 409`), 9-domain financial reconciliation, cross-user IDOR isolation, and standalone production `503` refusal vs. non-production compensating rollback.
+
 ### Final Pre-Deployment Quality Gate Results (Offline Automated vs. Live)
 - **Offline Automated Checks (Executed & PASSED):**
-   - **Backend Automated Tests (`npm --prefix server test`):** **84 / 84 PASSED** (24 suites)
-   - **Backend JS Syntax Checks (`node --check`):** **PASSED**
-   - **Frontend Automated Tests (`npm --prefix client test`):** **4 / 4 PASSED** (2 suites)
+   - **Backend Automated Tests (`npm --prefix server test`):** **89 / 89 PASSED** (26 suites)
+   - **Backend JS Syntax Checks (`node --check`):** **83 / 83 PASSED**
+   - **Frontend Unit Tests (`npm --prefix client run test:unit`):** **4 / 4 PASSED** (2 suites)
+   - **Frontend React Component Tests (`npm --prefix client run test:components`):** **14 / 14 PASSED** (6 test files)
    - **Frontend ESLint (`npm --prefix client run lint`):** **PASSED** (0 errors, 0 warnings)
-   - **Frontend Production Build (`npm --prefix client run build`):** **PASSED** (10 lazy-split chunks, entry `289.86 kB` / `86.55 kB` gzip)
-  - Backend production dependency audit (`npm --prefix server audit --omit=dev`): **0 vulnerabilities**
-  - Frontend dependency audit (`npm --prefix client audit`): **0 vulnerabilities**
+   - **Frontend Production Build (`npm --prefix client run build`):** **PASSED** (10 lazy-split chunks, entry `290.04 kB` / `86.62 kB` gzip)
+   - **Backend production dependency audit (`npm --prefix server audit --omit=dev`):** **0 vulnerabilities**
+   - **Frontend dependency audit (`npm --prefix client audit`):** **0 vulnerabilities**
 - **Isolated Local Live Integration & Browser Checks (Executed & PASSED — Zero Atlas Impact):**
+  - Ephemeral `mongod 8.2.7` Replica-Set (`rs0`) ACID Transaction, Concurrency, 9-Domain Reconciliation & Standalone Policy Suite (`npm --prefix server run test:integration`): **3 / 3 PASSED** (`3.68s`)
   - Ephemeral `mongod` 15-model `syncIndexes()` (55 indexes) + `mongodump`/`mongorestore` drill: **PASSED**
   - Ephemeral full-stack HTTP E2E integration (18 checks across Express + MongoDB + Vite): **18 / 18 PASSED**
   - Ephemeral headless Chrome Visual Browser QA (all 12 pages + Auth + Modal + Drawer + Reports Table/Cards + Settings Layout across `1440×900`, `768×1024`, `375×812`; **20 / 20 checks PASSED**, 0 console/page/network/overflow errors): **PASSED**

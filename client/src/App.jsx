@@ -1967,7 +1967,7 @@ useEffect(() => {
             </div>
 
             {formError && (
-              <p className="form-error">{formError}</p>
+              <p className="form-error" role="alert">{formError}</p>
             )}
 
             <button
@@ -2211,7 +2211,7 @@ useEffect(() => {
             </div>
 
             {goalError && (
-              <p className="form-error">{goalError}</p>
+              <p className="form-error" role="alert">{goalError}</p>
             )}
 
             <button
@@ -2302,7 +2302,7 @@ useEffect(() => {
                     </div>
 
                     {addMoneyError && (
-                      <p className="form-error">{addMoneyError}</p>
+                      <p className="form-error" role="alert">{addMoneyError}</p>
                     )}
 
                     <button

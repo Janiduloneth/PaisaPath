@@ -13,12 +13,12 @@ All PaisaPath collections enforce per-user ownership (`user: ObjectId`, required
 | Collection | Key Indexes | Integrity Purpose |
 | --- | --- | --- |
 | `users` | `{ email: 1 }` (unique) | Prevents duplicate user accounts; supports `tokenVersion` revocation |
-| `transactions` | `{ user: 1, date: -1 }`, `{ user: 1, type: 1, date: -1 }`, `{ user: 1, account: 1 }`, unique partial `{ user, recurringRule, occurrenceKey }` (`recurringRule: { $type: 'objectId' }`) | Fast user dashboards/budgets/reports + DB-level idempotency for recurring transactions |
+| `transactions` | `{ user: 1, date: -1 }`, `{ user: 1, type: 1, date: -1 }`, `{ user: 1, account: 1 }`, unique partial `{ user, recurringRule, occurrenceKey }` (`recurringRule: { $type: 'objectId' }`), unique partial `{ user, billSubscription, billPaymentKey }` (`billSubscription: { $type: 'objectId' }`, `billPaymentKey: { $type: 'string', $gt: '' }`) | Fast user dashboards/budgets/reports + DB-level idempotency for recurring transactions and bill payments |
 | `budgets` | Unique `{ user, period, categoryKey }` | Prevents duplicate budgets for the same user, period, and category (case-insensitive) |
 | `notifications` | Unique partial `{ user, budget, periodKey, thresholdKey }` (`budget: { $type: 'objectId' }`), unique partial `{ user, goal, thresholdKey }` (`goal: { $type: 'objectId' }`), unique partial `{ user, reminderKey }` | Prevents duplicate budget alerts, goal milestones, and bill/goal reminders |
 | `savingsgoals` | `{ user: 1, createdAt: -1 }` | Fast user goal loading; linked plans cancelled on goal deletion |
 | `savingsplans` | `{ user: 1, status: 1, nextContributionDate: 1 }`, `{ user: 1, goal: 1 }` | Fast due-plan queries & goal-delete cascade |
-| `accounttransfers` | `{ user: 1, transferDate: -1 }`, `{ user: 1, fromAccount: 1 }`, `{ user: 1, toAccount: 1 }` | Transfer ledger isolated from income/expense totals to prevent double-counting |
+| `accounttransfers` | `{ user: 1, transferDate: -1 }`, `{ user: 1, fromAccount: 1 }`, `{ user: 1, toAccount: 1 }`, unique partial `{ user, idempotencyKey }` (`idempotencyKey: { $type: 'string', $gt: '' }`) | Transfer ledger isolated from income/expense totals to prevent double-counting + DB-level duplicate transfer prevention |
 | `networthsnapshots` | Unique `{ user: 1, snapshotDate: 1 }` | One daily snapshot per user (`Asia/Colombo` date key) |
 | `userpreferences` | Unique `{ user: 1 }` | Per-user notification, dashboard, and currency preferences |
 
@@ -29,6 +29,20 @@ All PaisaPath collections enforce per-user ownership (`user: ObjectId`, required
 - **Startup retries (`server/config/db.js`):** Retries transient MongoDB Atlas connection failures up to `MONGO_CONNECT_RETRIES` times (default `3`, exponential backoff `2s → 4s`) with `serverSelectionTimeoutMS: 10000`, `socketTimeoutMS: 45000`, and `maxPoolSize: 10`.
 - **Runtime monitoring:** Logs sanitized `error`, `disconnected`, and `reconnected` connection events; `GET /api/health/ready` automatically switches to HTTP `503` whenever `mongoose.connection.readyState !== 1`.
 - **Graceful shutdown (`server/server.js`):** Handles `SIGINT`/`SIGTERM` by stopping new HTTP connections (`httpServer.close`), closing the Mongoose pool cleanly, and enforcing a 10-second failsafe exit timeout.
+- **Health readiness (`GET /api/health`, `GET /api/health/ready`):** Reports non-sensitive `database` connection state and `transactionsSupported` boolean derived from live MongoDB topology inspection (never exposing URIs, hostnames, or credentials).
+
+### Multi-Document ACID Transactions & Standalone Compatibility (`server/utils/mongoTransaction.js`)
+- **Verified Atlas Topology:** Read-only inspection confirmed the configured MongoDB Atlas cluster is a 3-node `ReplicaSetWithPrimary` (`supportsTransactions: true`).
+- **ACID Execution (`session.withTransaction()`):** Multi-document financial mutations — **Account Transfers** (`POST /api/accounts/transfer`), **Bill Payments** (`PATCH /api/bills/:id/pay`), and **Linked Recurring Bill Creation** (`POST /api/bills` with `linkRecurring: true`) — execute inside Mongoose transactions with `readConcern: 'majority'`, `writeConcern: 'majority'`, `readPreference: 'primary'`, and `maxCommitTimeMS: 10000`.
+  - All operations sharing a `ClientSession` execute **sequentially** (never in `Promise.all`) to respect MongoDB's per-session `txnNumber` contract.
+  - Automatic transient/write-conflict retries are handled by MongoDB's `withTransaction()` driver loop; any error or duplicate `E11000` aborts and rolls back all balance/status changes atomically.
+- **Duplicate & Concurrency Protection:**
+  - Account Transfers accept an optional `Idempotency-Key` header (allowed via CORS) or `idempotencyKey` body field backed by a partial unique index `{ user, idempotencyKey }`, plus optimistic balance preconditions to prevent lost updates.
+  - Bill Payments snapshot the target cycle before entering `withTransaction()`, enforce optimistic `{ status, dueDate, paidCount }` filters (plus optional `expectedDueDate` and `Idempotency-Key`), and prevent concurrent double-clicks from double-advancing recurring bills or creating duplicate expenses.
+- **Explicit Standalone MongoDB Policy:**
+  - In **production** (`NODE_ENV=production`), connecting to a standalone MongoDB instance that lacks replica-set transactions causes `runInMongoTransaction` to **refuse** non-atomic multi-document writes with HTTP `503` (`TransactionNotSupportedError`) unless `ALLOW_STANDALONE_TRANSACTIONS_FALLBACK=true` is explicitly configured. PaisaPath never silently pretends standalone writes are ACID-atomic.
+  - In **non-production** local development/testing on standalone MongoDB, `runInMongoTransaction` executes explicit compensating rollback logic and honestly reports `meta: { atomic: false, executionMode: 'standalone_fallback' }`.
+- **Isolated Verification Suite:** Run `npm --prefix server run test:integration` to test real multi-document transactions, rollbacks, 5-way concurrent races, 9-domain financial consistency, and standalone policy against ephemeral local `mongod` instances (uses `--logpath` to prevent pipe deadlocks, bounded timeouts, and idempotent temp-directory cleanup; zero touch to Atlas).
 
 ---
 

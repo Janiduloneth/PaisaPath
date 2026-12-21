@@ -20,6 +20,7 @@ import investmentRoutes from './routes/investmentRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import { apiRateLimiter } from './middleware/rateLimitMiddleware.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
+import { getMongoTopologyInfo } from './utils/mongoTransaction.js';
 
 const DEFAULT_DEV_ORIGINS = [
   'http://localhost:5173',
@@ -82,7 +83,7 @@ const corsOptions = {
     return callback(corsError);
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
   optionsSuccessStatus: 204,
 };
 
@@ -151,6 +152,7 @@ const getDatabaseState = () => {
 app.get('/api/health', (req, res) => {
   const dbState = getDatabaseState();
   const isReady = dbState === 'connected';
+  const topology = getMongoTopologyInfo();
 
   res.status(200).json({
     success: true,
@@ -159,6 +161,7 @@ app.get('/api/health', (req, res) => {
     service: 'PaisaPath API',
     uptimeSeconds: Math.round(process.uptime()),
     database: dbState,
+    transactionsSupported: topology.supportsTransactions,
     timeZone: 'Asia/Colombo',
   });
 });
@@ -166,6 +169,7 @@ app.get('/api/health', (req, res) => {
 app.get('/api/health/ready', (req, res) => {
   const dbState = getDatabaseState();
   const isReady = dbState === 'connected';
+  const topology = getMongoTopologyInfo();
 
   res.status(isReady ? 200 : 503).json({
     success: isReady,
@@ -174,6 +178,7 @@ app.get('/api/health/ready', (req, res) => {
     service: 'PaisaPath API',
     uptimeSeconds: Math.round(process.uptime()),
     database: dbState,
+    transactionsSupported: topology.supportsTransactions,
     timeZone: 'Asia/Colombo',
   });
 });

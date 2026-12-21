@@ -71,6 +71,13 @@ const accountTransferSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+
+    // Optional client/API idempotency key to prevent duplicate transfers on retries or double-clicks
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -80,6 +87,15 @@ const accountTransferSchema = new mongoose.Schema(
 accountTransferSchema.index({ user: 1, transferDate: -1 });
 accountTransferSchema.index({ user: 1, fromAccount: 1 });
 accountTransferSchema.index({ user: 1, toAccount: 1 });
+accountTransferSchema.index(
+  { user: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      idempotencyKey: { $type: 'string', $gt: '' },
+    },
+  }
+);
 
 const AccountTransfer = mongoose.model(
   'AccountTransfer',

@@ -171,17 +171,39 @@ function AdvancedFinance({
       setTransferError('Select both source and destination accounts.')
       return
     }
+    if (transferForm.fromAccountId === transferForm.toAccountId) {
+      setTransferError('Source and destination accounts must be different.')
+      return
+    }
+    const parsedTransferAmt = Number(transferForm.amount)
+    if (!Number.isFinite(parsedTransferAmt) || parsedTransferAmt <= 0) {
+      setTransferError('Enter a valid transfer amount greater than 0.')
+      return
+    }
+    if (needsExchangeRate) {
+      const parsedRate = Number(transferForm.exchangeRate)
+      if (!Number.isFinite(parsedRate) || parsedRate <= 0) {
+        setTransferError('Enter a valid positive exchange rate for cross-currency transfers.')
+        return
+      }
+    }
+
+    const idempotencyKey =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `trf_${crypto.randomUUID()}`
+        : `trf_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
 
     try {
       setTransferSaving(true)
       const res = await transferAccounts({
         fromAccountId: transferForm.fromAccountId,
         toAccountId: transferForm.toAccountId,
-        amount: Number(transferForm.amount),
+        amount: parsedTransferAmt,
         ...(needsExchangeRate
           ? { exchangeRate: Number(transferForm.exchangeRate) }
           : {}),
         notes: transferForm.notes.trim(),
+        idempotencyKey,
       })
       setNotice(res.message || 'Transfer recorded cleanly.')
       setShowTransferForm(false)
@@ -536,7 +558,7 @@ function AdvancedFinance({
                     />
                   </div>
                 </div>
-                {accError && <p className="form-error">{accError}</p>}
+                {accError && <p className="form-error" role="alert">{accError}</p>}
                 <button type="submit" className="save-transaction-button" disabled={accSaving}>
                   {accSaving ? 'Saving...' : 'Save Account'}
                 </button>
@@ -614,7 +636,7 @@ function AdvancedFinance({
                     </div>
                   )}
                 </div>
-                {transferError && <p className="form-error">{transferError}</p>}
+                {transferError && <p className="form-error" role="alert">{transferError}</p>}
                 <button
                   type="submit"
                   className="save-transaction-button"
@@ -846,7 +868,7 @@ function AdvancedFinance({
                     />
                   </div>
                 </div>
-                {holdingError && <p className="form-error">{holdingError}</p>}
+                {holdingError && <p className="form-error" role="alert">{holdingError}</p>}
                 <button type="submit" className="save-transaction-button" disabled={holdingSaving}>
                   {holdingSaving ? 'Saving...' : 'Save Holding'}
                 </button>

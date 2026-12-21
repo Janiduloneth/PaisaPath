@@ -458,10 +458,17 @@ export const updateBill = async (id, bill) => {
   return data.data;
 };
 
-export const payBill = async (id, recordTransaction = true) => {
+export const payBill = async (id, recordTransaction = true, options = {}) => {
+  const payload = { recordTransaction };
+  if (options?.expectedDueDate) {
+    payload.expectedDueDate = options.expectedDueDate;
+  }
+  if (options?.idempotencyKey) {
+    payload.idempotencyKey = options.idempotencyKey;
+  }
   return await apiRequest(`/api/bills/${id}/pay`, {
     method: 'PATCH',
-    body: JSON.stringify({ recordTransaction }),
+    body: JSON.stringify(payload),
   });
 };
 

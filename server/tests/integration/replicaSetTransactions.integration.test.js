@@ -1,0 +1,836 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import mongoose from 'mongoose';
+
+import app from '../../app.js';
+import User from '../../models/User.js';
+import Transaction from '../../models/Transaction.js';
+import SavingsGoal from '../../models/SavingsGoal.js';
+import Budget from '../../models/Budget.js';
+import Notification from '../../models/Notification.js';
+import RecurringTransaction from '../../models/RecurringTransaction.js';
+import BillSubscription from '../../models/BillSubscription.js';
+import SavingsPlan from '../../models/SavingsPlan.js';
+import NetWorthItem from '../../models/NetWorthItem.js';
+import NetWorthSnapshot from '../../models/NetWorthSnapshot.js';
+import DebtAccount from '../../models/DebtAccount.js';
+import UserPreference from '../../models/UserPreference.js';
+import Account from '../../models/Account.js';
+import AccountTransfer from '../../models/AccountTransfer.js';
+import InvestmentHolding from '../../models/InvestmentHolding.js';
+import { getColomboTodayKey } from '../../utils/recurringDateUtils.js';
+import { roundCurrency } from '../../utils/currencyUtils.js';
+import { invokeApp, stubProperties } from '../helpers/httpTestHelper.js';
+
+const TEST_JWT_SECRET = 'isolated-integration-test-jwt-secret-key-32-chars';
+const MAX_STDERR_CHARS = 16_384;
+const MONGO_CONNECT_OPTIONS = Object.freeze({
+  serverSelectionTimeoutMS: 10_000,
+  connectTimeoutMS: 5_000,
+  socketTimeoutMS: 15_000,
+  maxPoolSize: 10,
+});
+
+const activeMongodInstances = new Set();
+let cleanupHandlersRegistered = false;
+
+const cleanupAllSync = () => {
+  for (const instance of activeMongodInstances) {
+    instance.forceCleanupSync();
+  }
+  activeMongodInstances.clear();
+};
+
+const registerProcessCleanupHandlers = () => {
+  if (cleanupHandlersRegistered) return;
+  cleanupHandlersRegistered = true;
+
+  process.once('exit', cleanupAllSync);
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => {
+      cleanupAllSync();
+      process.exit(1);
+    });
+  }
+};
+
+const ALL_MODELS = [
+  User,
+  Transaction,
+  SavingsGoal,
+  Budget,
+  Notification,
+  RecurringTransaction,
+  BillSubscription,
+  SavingsPlan,
+  NetWorthItem,
+  NetWorthSnapshot,
+  DebtAccount,
+  UserPreference,
+  Account,
+  AccountTransfer,
+  InvestmentHolding,
+];
+
+const getFreePort = () =>
+  new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+
+const waitForPort = async (port, proc, timeoutMs = 15_000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null) {
+      throw new Error(`Isolated mongod exited prematurely with code ${proc.exitCode}`);
+    }
+    const ok = await new Promise((resolve) => {
+      const socket = net.connect({ host: '127.0.0.1', port });
+      const timer = setTimeout(() => {
+        socket.destroy();
+        resolve(false);
+      }, 1000);
+      socket.once('connect', () => {
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(true);
+      });
+      socket.once('error', () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
+    });
+    if (ok) return;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for isolated mongod on port ${port}`);
+};
+
+const readLogTail = (logPath, maxBytes = 4096) => {
+  try {
+    if (!fs.existsSync(logPath)) return '';
+    const stat = fs.statSync(logPath);
+    const start = Math.max(0, stat.size - maxBytes);
+    const fd = fs.openSync(logPath, 'r');
+    try {
+      const buf = Buffer.alloc(stat.size - start);
+      fs.readSync(fd, buf, 0, buf.length, start);
+      return buf.toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return '';
+  }
+};
+
+const startIsolatedMongod = async ({ replSet = null } = {}) => {
+  registerProcessCleanupHandlers();
+
+  const port = await getFreePort();
+  const dbPath = fs.mkdtempSync(path.join(os.tmpdir(), 'paisapath-mongo-int-'));
+  const logPath = path.join(dbPath, 'mongod.log');
+
+  // Write mongod structured logs directly to --logpath and ignore stdout so
+  // kernel pipe buffer backpressure can never block mongod's logv2 mutex.
+  const args = [
+    '--dbpath',
+    dbPath,
+    '--logpath',
+    logPath,
+    '--port',
+    String(port),
+    '--bind_ip',
+    '127.0.0.1',
+    '--quiet',
+  ];
+  if (replSet) {
+    args.push('--replSet', replSet);
+  }
+
+  const proc = spawn('mongod', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  if (proc.stderr) {
+    proc.stderr.on('data', (chunk) => {
+      stderr = (stderr + String(chunk)).slice(-MAX_STDERR_CHARS);
+    });
+  }
+
+  let stopPromise = null;
+  let cleanedDir = false;
+
+  const removeTempDir = () => {
+    if (cleanedDir) return;
+    cleanedDir = true;
+    try {
+      fs.rmSync(dbPath, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup
+    }
+  };
+
+  const forceCleanupSync = () => {
+    try {
+      if (proc.exitCode === null && proc.pid) {
+        proc.kill('SIGKILL');
+      }
+    } catch {
+      // Process already exited
+    }
+    removeTempDir();
+  };
+
+  const stop = async () => {
+    if (stopPromise) return stopPromise;
+    stopPromise = (async () => {
+      try {
+        if (proc.exitCode === null) {
+          await new Promise((resolve) => {
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(killTimer);
+              clearTimeout(hardTimer);
+              resolve();
+            };
+
+            const killTimer = setTimeout(() => {
+              if (proc.exitCode === null) {
+                try {
+                  proc.kill('SIGKILL');
+                } catch {
+                  // Already exited
+                }
+              }
+            }, 5000);
+            if (typeof killTimer.unref === 'function') killTimer.unref();
+
+            const hardTimer = setTimeout(finish, 7000);
+            if (typeof hardTimer.unref === 'function') hardTimer.unref();
+
+            proc.once('exit', finish);
+            try {
+              proc.kill('SIGTERM');
+            } catch {
+              finish();
+            }
+          });
+        }
+      } finally {
+        activeMongodInstances.delete(instance);
+        removeTempDir();
+      }
+    })();
+    return stopPromise;
+  };
+
+  const instance = { port, dbPath, logPath, stop, forceCleanupSync };
+  activeMongodInstances.add(instance);
+
+  try {
+    await waitForPort(port, proc, 15_000);
+  } catch (err) {
+    const logTail = readLogTail(logPath);
+    await stop();
+    throw new Error(
+      `${err.message}${stderr ? `\nstderr:\n${stderr}` : ''}${logTail ? `\nmongod.log tail:\n${logTail}` : ''}`
+    );
+  }
+
+  return instance;
+};
+
+const waitForPrimary = async (connection, timeoutMs = 15_000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const hello = await connection.db.admin().command({ hello: 1 });
+      if (hello.isWritablePrimary) return;
+    } catch {
+      // Retry until primary is elected
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error('Timed out waiting for isolated single-node replica set primary election');
+};
+
+describe('Phase 2A/2C/2D Real MongoDB Replica-Set ACID Transactions & Financial Integration', () => {
+  let rsInstance;
+  let prevJwtSecret;
+  let prevNodeEnv;
+
+  before(async () => {
+    prevJwtSecret = process.env.JWT_SECRET;
+    prevNodeEnv = process.env.NODE_ENV;
+    process.env.JWT_SECRET = TEST_JWT_SECRET;
+    process.env.NODE_ENV = 'test';
+
+    rsInstance = await startIsolatedMongod({ replSet: 'rs0' });
+
+    try {
+      const uri = `mongodb://127.0.0.1:${rsInstance.port}/paisapath_phase2_rs?directConnection=true`;
+      await mongoose.connect(uri, MONGO_CONNECT_OPTIONS);
+
+      await mongoose.connection.db.admin().command({
+        replSetInitiate: {
+          _id: 'rs0',
+          members: [{ _id: 0, host: `127.0.0.1:${rsInstance.port}` }],
+        },
+      });
+      await waitForPrimary(mongoose.connection, 15_000);
+
+      // Reconnect once primary is elected so driver topology reflects RSPrimary cleanly
+      await mongoose.disconnect();
+      await mongoose.connect(
+        `mongodb://127.0.0.1:${rsInstance.port}/paisapath_phase2_rs?replicaSet=rs0&directConnection=true`,
+        MONGO_CONNECT_OPTIONS
+      );
+
+      // Sync all 15 Mongoose models and indexes (required before transactions touch collections)
+      for (const model of ALL_MODELS) {
+        await model.createCollection().catch(() => {});
+        await model.syncIndexes();
+      }
+    } catch (setupError) {
+      if (mongoose.connection.readyState !== 0) {
+        await mongoose.disconnect().catch(() => {});
+      }
+      if (rsInstance) {
+        await rsInstance.stop();
+        rsInstance = null;
+      }
+      throw setupError;
+    }
+  }, { timeout: 30_000 });
+
+  after(async () => {
+    try {
+      if (mongoose.connection.readyState !== 0) {
+        await mongoose.disconnect();
+      }
+    } finally {
+      if (rsInstance) {
+        await rsInstance.stop();
+        rsInstance = null;
+      }
+      if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevJwtSecret;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    }
+  }, { timeout: 20_000 });
+
+  it('reports transactionsSupported=true on replica set and executes atomic transfers with real rollback & concurrency safety', { timeout: 25_000 }, async () => {
+    const health = await invokeApp(app, { url: '/api/health/ready' });
+    assert.equal(health.status, 200);
+    assert.equal(health.body.ready, true);
+    assert.equal(health.body.transactionsSupported, true);
+
+    // Register User A & User B
+    const regA = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/register',
+      body: { name: 'Tx Alice', email: 'tx.alice@example.com', password: 'Password123' },
+    });
+    assert.equal(regA.status, 201);
+    const tokenA = regA.body.token;
+
+    const regB = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/register',
+      body: { name: 'Tx Bob', email: 'tx.bob@example.com', password: 'Password123' },
+    });
+    assert.equal(regB.status, 201);
+    const tokenB = regB.body.token;
+
+    // Create two accounts for User A (LKR + USD)
+    const lkrAcc = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: { name: 'Primary LKR', accountType: 'bank', currency: 'LKR', balance: 50000 },
+      })
+    ).body.data;
+
+    const lkrPocket = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: { name: 'Pocket LKR', accountType: 'cash', currency: 'LKR', balance: 10000 },
+      })
+    ).body.data;
+
+    const usdAcc = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: { name: 'USD Account', accountType: 'wallet', currency: 'USD', balance: 200 },
+      })
+    ).body.data;
+
+    // 1. Atomic cross-currency transfer executes inside real MongoDB transaction
+    const crossTransfer = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/accounts/transfer',
+      headers: {
+        Authorization: `Bearer ${tokenA}`,
+        'Idempotency-Key': 'rs-cross-001',
+      },
+      body: {
+        fromAccountId: usdAcc._id,
+        toAccountId: lkrAcc._id,
+        amount: 50,
+        exchangeRate: 300.5,
+      },
+    });
+    assert.equal(crossTransfer.status, 201);
+    assert.equal(crossTransfer.body.meta.atomic, true);
+    assert.equal(crossTransfer.body.meta.executionMode, 'transaction');
+    assert.equal(crossTransfer.body.accounts.from.balance, 150);
+    assert.equal(crossTransfer.body.accounts.to.balance, 65025);
+
+    // 2. Real ACID rollback: force AccountTransfer.create to fail AFTER both accounts were updated in the session
+    const restoreFailTransfer = stubProperties(AccountTransfer, {
+      async create() {
+        throw new Error('Simulated ledger write failure inside replica-set transaction');
+      },
+    });
+    try {
+      const failed = await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts/transfer',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: {
+          fromAccountId: lkrAcc._id,
+          toAccountId: lkrPocket._id,
+          amount: 5000,
+        },
+      });
+      assert.equal(failed.status, 500);
+    } finally {
+      restoreFailTransfer();
+    }
+
+    // Both DB balances MUST remain rolled back to exact pre-failure values!
+    const [afterRollbackFrom, afterRollbackTo] = await Promise.all([
+      Account.findById(lkrAcc._id),
+      Account.findById(lkrPocket._id),
+    ]);
+    assert.equal(afterRollbackFrom.balance, 65025);
+    assert.equal(afterRollbackTo.balance, 10000);
+
+    // 3. Concurrency test: 5 simultaneous distinct transfers of Rs. 1,000 each -> ZERO lost updates!
+    const distinctResults = await Promise.all(
+      [1, 2, 3, 4, 5].map((idx) =>
+        invokeApp(app, {
+          method: 'POST',
+          url: '/api/accounts/transfer',
+          headers: {
+            Authorization: `Bearer ${tokenA}`,
+            'Idempotency-Key': `rs-distinct-${idx}`,
+          },
+          body: {
+            fromAccountId: lkrAcc._id,
+            toAccountId: lkrPocket._id,
+            amount: 1000,
+          },
+        })
+      )
+    );
+    for (const r of distinctResults) {
+      assert.equal(r.status, 201);
+      assert.equal(r.body.meta.atomic, true);
+    }
+    const [afterConcurrentFrom, afterConcurrentTo] = await Promise.all([
+      Account.findById(lkrAcc._id),
+      Account.findById(lkrPocket._id),
+    ]);
+    assert.equal(afterConcurrentFrom.balance, 60025);
+    assert.equal(afterConcurrentTo.balance, 15000);
+
+    // 4. Concurrency duplicate race: 5 simultaneous requests with the SAME Idempotency-Key -> EXACTLY 1 succeeds!
+    const duplicateRace = await Promise.all(
+      [1, 2, 3, 4, 5].map(() =>
+        invokeApp(app, {
+          method: 'POST',
+          url: '/api/accounts/transfer',
+          headers: {
+            Authorization: `Bearer ${tokenA}`,
+            'Idempotency-Key': 'rs-dup-race-999',
+          },
+          body: {
+            fromAccountId: lkrAcc._id,
+            toAccountId: lkrPocket._id,
+            amount: 2000,
+          },
+        })
+      )
+    );
+    const createdCount = duplicateRace.filter((r) => r.status === 201).length;
+    const conflictCount = duplicateRace.filter((r) => r.status === 409).length;
+    assert.equal(createdCount, 1);
+    assert.equal(conflictCount, 4);
+
+    const [afterRaceFrom, afterRaceTo] = await Promise.all([
+      Account.findById(lkrAcc._id),
+      Account.findById(lkrPocket._id),
+    ]);
+    assert.equal(afterRaceFrom.balance, 58025);
+    assert.equal(afterRaceTo.balance, 17000);
+
+    // 5. Cross-user IDOR isolation on live DB
+    const idorTransfer = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/accounts/transfer',
+      headers: { Authorization: `Bearer ${tokenB}` },
+      body: {
+        fromAccountId: lkrAcc._id,
+        toAccountId: lkrPocket._id,
+        amount: 1000,
+      },
+    });
+    assert.equal(idorTransfer.status, 404);
+  });
+
+  it('executes atomic bill payments with real rollback, concurrent double-pay prevention, and 9-domain financial reconciliation', { timeout: 25_000 }, async () => {
+    const loginA = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'tx.alice@example.com', password: 'Password123' },
+    });
+    assert.equal(loginA.status, 200);
+    const tokenA = loginA.body.token;
+
+    const loginB = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'tx.bob@example.com', password: 'Password123' },
+    });
+    const tokenB = loginB.body.token;
+
+    const todayKey = getColomboTodayKey();
+
+    // Create a recurring monthly bill
+    const billRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/bills',
+      headers: { Authorization: `Bearer ${tokenA}` },
+      body: {
+        name: 'Broadband Plan',
+        kind: 'subscription',
+        provider: 'FiberNet',
+        amount: 5500.25,
+        category: 'Utilities',
+        billingFrequency: 'monthly',
+        dueDate: todayKey,
+        reminderDaysBefore: 3,
+      },
+    });
+    assert.equal(billRes.status, 201);
+    const billId = billRes.body.data._id;
+
+    // 1. Real ACID rollback on bill payment when expense creation fails inside MongoDB transaction
+    const restoreTxFail = stubProperties(Transaction, {
+      async create() {
+        throw new Error('Simulated transaction failure during bill payment');
+      },
+    });
+    try {
+      const failedPay = await invokeApp(app, {
+        method: 'PATCH',
+        url: `/api/bills/${billId}/pay`,
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: { recordTransaction: true, expectedDueDate: todayKey },
+      });
+      assert.equal(failedPay.status, 500);
+    } finally {
+      restoreTxFail();
+    }
+
+    const billAfterRollback = await BillSubscription.findById(billId);
+    assert.equal(billAfterRollback.dueDate, todayKey);
+    assert.equal(billAfterRollback.paidCount, 0);
+    assert.equal(billAfterRollback.lastPaidDate, null);
+
+    // 2. Concurrent Mark Paid race on recurring bill: 5 simultaneous clicks -> EXACTLY 1 succeeds!
+    const billPayRace = await Promise.all(
+      [1, 2, 3, 4, 5].map(() =>
+        invokeApp(app, {
+          method: 'PATCH',
+          url: `/api/bills/${billId}/pay`,
+          headers: { Authorization: `Bearer ${tokenA}` },
+          body: { recordTransaction: true, expectedDueDate: todayKey },
+        })
+      )
+    );
+    assert.equal(billPayRace.filter((r) => r.status === 200).length, 1);
+    assert.equal(billPayRace.filter((r) => r.status === 409).length, 4);
+
+    const billAfterRace = await BillSubscription.findById(billId);
+    assert.equal(billAfterRace.paidCount, 1);
+    assert.notEqual(billAfterRace.dueDate, todayKey);
+
+    const billExpenses = await Transaction.find({ billSubscription: billId });
+    assert.equal(billExpenses.length, 1);
+    assert.equal(billExpenses[0].amount, 5500.25);
+
+    // IDOR: User B cannot pay or view User A's bill
+    const idorPay = await invokeApp(app, {
+      method: 'PATCH',
+      url: `/api/bills/${billId}/pay`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    assert.equal(idorPay.status, 404);
+
+    // 3. Full 9-domain financial consistency check (Income + Mixed-Case Expenses + Bill Expense + Saving + Budget + Net Worth + Debt + FI + AI)
+    for (const txBody of [
+      { name: 'Monthly Salary', amount: 120000.5, category: 'Salary', type: 'income', date: todayKey },
+      { name: 'Supermarket', amount: 8450.25, category: 'Food', type: 'expense', date: todayKey },
+      { name: 'Cafe', amount: 1549.5, category: 'food', type: 'expense', date: todayKey },
+      { name: 'Rainy Day', amount: 20000, category: 'Emergency', type: 'saving', date: todayKey },
+    ]) {
+      const r = await invokeApp(app, {
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: txBody,
+      });
+      assert.equal(r.status, 201);
+    }
+
+    // Create Food budget, Net Worth asset + estimated liability, and Active Debt
+    assert.equal(
+      (
+        await invokeApp(app, {
+          method: 'POST',
+          url: '/api/budgets',
+          headers: { Authorization: `Bearer ${tokenA}` },
+          body: { period: 'monthly', scope: 'category', category: 'Food', amount: 15000 },
+        })
+      ).status,
+      201
+    );
+    assert.equal(
+      (
+        await invokeApp(app, {
+          method: 'POST',
+          url: '/api/net-worth/items',
+          headers: { Authorization: `Bearer ${tokenA}` },
+          body: { name: 'Bank Balance', itemType: 'asset', category: 'Cash', value: 250000, valuationType: 'verified' },
+        })
+      ).status,
+      201
+    );
+    assert.equal(
+      (
+        await invokeApp(app, {
+          method: 'POST',
+          url: '/api/net-worth/items',
+          headers: { Authorization: `Bearer ${tokenA}` },
+          body: { name: 'Pending Tax Estimate', itemType: 'liability', category: 'Tax', value: 12000.5, valuationType: 'estimate' },
+        })
+      ).status,
+      201
+    );
+    assert.equal(
+      (
+        await invokeApp(app, {
+          method: 'POST',
+          url: '/api/debts',
+          headers: { Authorization: `Bearer ${tokenA}` },
+          body: { name: 'Personal Loan', debtType: 'personal_loan', principalBalance: 40000, interestRate: 12, minimumPayment: 4000 },
+        })
+      ).status,
+      201
+    );
+
+    const expectedIncome = 120000.5;
+    // Expenses = 5500.25 (bill) + 8450.25 (Food) + 1549.50 (food) = 15500.00 (Transfers MUST NOT be counted!)
+    const expectedExpenses = roundCurrency(5500.25 + 8450.25 + 1549.5);
+    const expectedSavings = 20000;
+    const expectedAvailable = roundCurrency(expectedIncome - expectedExpenses - expectedSavings); // 84500.5
+    assert.equal(expectedExpenses, 15500);
+    assert.equal(expectedAvailable, 84500.5);
+
+    const [txListRes, budgetsRes, fiRes, nwRes, aiRes, bobTxRes] = await Promise.all([
+      invokeApp(app, { url: '/api/transactions', headers: { Authorization: `Bearer ${tokenA}` } }),
+      invokeApp(app, { url: '/api/budgets', headers: { Authorization: `Bearer ${tokenA}` } }),
+      invokeApp(app, { url: '/api/financial-intelligence', headers: { Authorization: `Bearer ${tokenA}` } }),
+      invokeApp(app, { url: '/api/net-worth', headers: { Authorization: `Bearer ${tokenA}` } }),
+      invokeApp(app, {
+        method: 'POST',
+        url: '/api/ai/query',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: { question: 'What is my monthly spending summary?' },
+      }),
+      invokeApp(app, { url: '/api/transactions', headers: { Authorization: `Bearer ${tokenB}` } }),
+    ]);
+
+    // User B sees 0 of User A's transactions
+    assert.equal(bobTxRes.body.data.length, 0);
+
+    // Transactions count = 5 (4 manual + 1 bill expense; 0 account transfers!)
+    assert.equal(txListRes.body.data.length, 5);
+
+    // Budget Food spending = 8450.25 + 1549.50 = 9999.75 (case-insensitive)
+    const foodBudget = budgetsRes.body.data.find((b) => b.category.toLowerCase() === 'food');
+    assert.equal(foodBudget.spentAmount, 9999.75);
+
+    // Financial Intelligence matches exact income, expenses, savings, and merged Food category
+    const latestMonth = fiRes.body.data.monthlySeries[fiRes.body.data.monthlySeries.length - 1];
+    assert.equal(latestMonth.income, expectedIncome);
+    assert.equal(latestMonth.expenses, expectedExpenses);
+    assert.equal(latestMonth.savings, expectedSavings);
+    const fiFood = fiRes.body.data.categoryTrends.find((c) => c.category.toLowerCase() === 'food');
+    assert.equal(fiFood.currentAmount, 9999.75);
+
+    // Net Worth verified + estimated === total (40000 debt + 12000.5 estimate = 52000.5)
+    assert.equal(nwRes.body.summary.verifiedLiabilities, 40000);
+    assert.equal(nwRes.body.summary.estimatedLiabilities, 12000.5);
+    assert.equal(nwRes.body.summary.totalLiabilities, 52000.5);
+    assert.equal(nwRes.body.summary.netWorth, 197999.5);
+
+    // PaisaPath AI matches exact period & all-time numbers
+    assert.equal(aiRes.status, 200);
+    assert.equal(aiRes.body.data.supportingMetrics.periodIncome, expectedIncome);
+    assert.equal(aiRes.body.data.supportingMetrics.periodExpenses, expectedExpenses);
+    assert.equal(aiRes.body.data.supportingMetrics.availableBalance, expectedAvailable);
+  });
+});
+
+describe('Phase 2A Standalone MongoDB Compatibility Policy (Isolated Standalone mongod)', () => {
+  let standaloneInstance;
+  let prevJwtSecret;
+  let prevNodeEnv;
+
+  before(async () => {
+    prevJwtSecret = process.env.JWT_SECRET;
+    prevNodeEnv = process.env.NODE_ENV;
+    process.env.JWT_SECRET = TEST_JWT_SECRET;
+    process.env.NODE_ENV = 'test';
+
+    standaloneInstance = await startIsolatedMongod({ replSet: null });
+    try {
+      await mongoose.connect(
+        `mongodb://127.0.0.1:${standaloneInstance.port}/paisapath_phase2_standalone`,
+        MONGO_CONNECT_OPTIONS
+      );
+    } catch (setupError) {
+      if (mongoose.connection.readyState !== 0) {
+        await mongoose.disconnect().catch(() => {});
+      }
+      if (standaloneInstance) {
+        await standaloneInstance.stop();
+        standaloneInstance = null;
+      }
+      throw setupError;
+    }
+  }, { timeout: 30_000 });
+
+  after(async () => {
+    try {
+      if (mongoose.connection.readyState !== 0) {
+        await mongoose.disconnect();
+      }
+    } finally {
+      if (standaloneInstance) {
+        await standaloneInstance.stop();
+        standaloneInstance = null;
+      }
+      if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevJwtSecret;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    }
+  }, { timeout: 20_000 });
+
+  it('reports transactionsSupported=false, refuses non-atomic writes in production, and runs compensating rollback in non-production', { timeout: 25_000 }, async () => {
+    const health = await invokeApp(app, { url: '/api/health/ready' });
+    assert.equal(health.status, 200);
+    assert.equal(health.body.transactionsSupported, false);
+
+    const reg = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/register',
+      body: { name: 'Standalone User', email: 'standalone@example.com', password: 'Password123' },
+    });
+    const token = reg.body.token;
+
+    const acc1 = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { Authorization: `Bearer ${token}` },
+        body: { name: 'Bank', accountType: 'bank', currency: 'LKR', balance: 20000 },
+      })
+    ).body.data;
+    const acc2 = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { Authorization: `Bearer ${token}` },
+        body: { name: 'Cash', accountType: 'cash', currency: 'LKR', balance: 5000 },
+      })
+    ).body.data;
+
+    // 1. In production mode without explicit opt-in -> MUST refuse non-atomic standalone transfer (503)
+    process.env.NODE_ENV = 'production';
+    const prodRefused = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/accounts/transfer',
+      headers: { Authorization: `Bearer ${token}` },
+      body: { fromAccountId: acc1._id, toAccountId: acc2._id, amount: 1000 },
+    });
+    assert.equal(prodRefused.status, 503);
+    assert.equal((await Account.findById(acc1._id)).balance, 20000);
+    assert.equal((await Account.findById(acc2._id)).balance, 5000);
+
+    // 2. In non-production mode -> runs explicit standalone_fallback (atomic: false)
+    process.env.NODE_ENV = 'test';
+    const devFallback = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/accounts/transfer',
+      headers: { Authorization: `Bearer ${token}` },
+      body: { fromAccountId: acc1._id, toAccountId: acc2._id, amount: 1000 },
+    });
+    assert.equal(devFallback.status, 201);
+    assert.equal(devFallback.body.meta.atomic, false);
+    assert.equal(devFallback.body.meta.executionMode, 'standalone_fallback');
+    assert.equal((await Account.findById(acc1._id)).balance, 19000);
+    assert.equal((await Account.findById(acc2._id)).balance, 6000);
+
+    // 3. Simulated failure during standalone fallback triggers compensating rollback cleanly
+    const restoreFail = stubProperties(AccountTransfer, {
+      async create() {
+        throw new Error('Simulated standalone ledger error');
+      },
+    });
+    try {
+      const failed = await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts/transfer',
+        headers: { Authorization: `Bearer ${token}` },
+        body: { fromAccountId: acc1._id, toAccountId: acc2._id, amount: 2500 },
+      });
+      assert.equal(failed.status, 500);
+    } finally {
+      restoreFail();
+    }
+    assert.equal((await Account.findById(acc1._id)).balance, 19000);
+    assert.equal((await Account.findById(acc2._id)).balance, 6000);
+  });
+});

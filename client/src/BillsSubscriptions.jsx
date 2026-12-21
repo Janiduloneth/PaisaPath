@@ -187,7 +187,9 @@ function BillsSubscriptions({
     setActionError('')
     try {
       setBusyId(item._id)
-      const res = await payBill(item._id, true)
+      const res = await payBill(item._id, true, {
+        expectedDueDate: item.dueDate,
+      })
       setNotice(res.message || 'Payment recorded.')
       if (onRefreshAll) {
         await onRefreshAll()
