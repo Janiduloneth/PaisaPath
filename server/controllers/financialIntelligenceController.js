@@ -15,6 +15,7 @@ import {
 } from '../utils/recurringDateUtils.js';
 import { estimateMonthlyBillingCost } from './billController.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 
 const roundPercent = roundPercentage;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
@@ -58,7 +59,7 @@ export const computeFinancialIntelligence = ({
         expenses: 0,
         savings: 0,
         net: 0,
-        categories: {},
+        categoriesMap: new Map(),
       },
     ])
   );
@@ -95,8 +96,9 @@ export const computeFinancialIntelligence = ({
         categoryDisplayNames.set(catKey, rawCat);
       }
       const canonicalCat = categoryDisplayNames.get(catKey);
-      bucket.categories[canonicalCat] = roundCurrency(
-        (bucket.categories[canonicalCat] || 0) + amount
+      bucket.categoriesMap.set(
+        canonicalCat,
+        roundCurrency((bucket.categoriesMap.get(canonicalCat) || 0) + amount)
       );
       expenseCountRecent += 1;
 
@@ -113,24 +115,39 @@ export const computeFinancialIntelligence = ({
     }
   }
 
-  const monthlySeries = Array.from(monthBuckets.values()).map((b) => ({
-    ...b,
-    net: roundCurrency(b.income - b.expenses - b.savings),
-  }));
+  const orderedBuckets = Array.from(monthBuckets.values());
+  const monthlySeries = orderedBuckets.map(({ categoriesMap, ...rest }) => {
+    const safeCategories = Object.create(null);
+    for (const [cat, total] of categoriesMap.entries()) {
+      safeCategories[cat] = total;
+    }
+    return {
+      ...rest,
+      categories: safeCategories,
+      net: roundCurrency(rest.income - rest.expenses - rest.savings),
+    };
+  });
 
+  const currentBucket = orderedBuckets[orderedBuckets.length - 1] || null;
+  const previousBucket = orderedBuckets[orderedBuckets.length - 2] || null;
   const currentMonth = monthlySeries[monthlySeries.length - 1] || null;
   const previousMonth = monthlySeries[monthlySeries.length - 2] || null;
 
-  // Month-over-month category trend comparison
+  // Month-over-month category trend comparison (Map-backed so prototype keys like
+  // "toString", "constructor", or "__proto__" never collide with Object.prototype)
   const allCats = new Set([
-    ...Object.keys(currentMonth?.categories || {}),
-    ...Object.keys(previousMonth?.categories || {}),
+    ...(currentBucket ? currentBucket.categoriesMap.keys() : []),
+    ...(previousBucket ? previousBucket.categoriesMap.keys() : []),
   ]);
 
   const categoryTrends = Array.from(allCats)
     .map((category) => {
-      const currentAmt = roundCurrency(currentMonth?.categories?.[category] || 0);
-      const prevAmt = roundCurrency(previousMonth?.categories?.[category] || 0);
+      const currentAmt = roundCurrency(
+        currentBucket?.categoriesMap.get(category) || 0
+      );
+      const prevAmt = roundCurrency(
+        previousBucket?.categoriesMap.get(category) || 0
+      );
       const delta = roundCurrency(currentAmt - prevAmt);
       const changePercent =
         prevAmt > 0
@@ -474,7 +491,7 @@ export const getFinancialIntelligence = async (req, res) => {
       data,
     });
   } catch (error) {
-    console.error('FINANCIAL INTELLIGENCE ERROR:', error.message);
+    console.error('FINANCIAL INTELLIGENCE ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

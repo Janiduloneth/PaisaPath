@@ -1,8 +1,4 @@
-const sanitizeLogMessage = (message) =>
-  String(message || 'Unknown error').replace(
-    /(mongodb(?:\+srv)?:\/\/)[^\s@]+@/gi,
-    '$1[REDACTED]@'
-  );
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 
 // Handle unknown API routes consistently in JSON
 export const notFoundHandler = (req, res) => {

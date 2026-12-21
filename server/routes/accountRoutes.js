@@ -7,12 +7,13 @@ import {
   deleteAccount,
 } from '../controllers/accountController.js';
 import protect from '../middleware/authMiddleware.js';
+import { financialMutationRateLimiter } from '../middleware/rateLimitMiddleware.js';
 
 const router = express.Router();
 
 router.use(protect);
 
-router.post('/transfer', transferBetweenAccounts);
+router.post('/transfer', financialMutationRateLimiter, transferBetweenAccounts);
 router.post('/', createAccount);
 router.get('/', getAccounts);
 router.put('/:id', updateAccount);

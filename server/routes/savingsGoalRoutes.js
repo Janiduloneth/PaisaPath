@@ -6,10 +6,12 @@ import {
   getSavingsGoals,
   getSavingsGoalById,
   updateSavingsGoal,
+  addMoneyToSavingsGoal,
   deleteSavingsGoal,
 } from '../controllers/savingsGoalController.js';
 
 import protect from '../middleware/authMiddleware.js';
+import { financialMutationRateLimiter } from '../middleware/rateLimitMiddleware.js';
 
 const router = express.Router();
 
@@ -24,6 +26,9 @@ router.get('/', getSavingsGoals);
 
 // Get one savings goal
 router.get('/:id', getSavingsGoalById);
+
+// Atomic deposit into a savings goal
+router.post('/:id/add-money', financialMutationRateLimiter, addMoneyToSavingsGoal);
 
 // Update a savings goal
 router.put('/:id', updateSavingsGoal);

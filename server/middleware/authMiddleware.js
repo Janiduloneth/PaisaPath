@@ -1,7 +1,8 @@
 
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
-import { sanitizeMongoMessage } from '../config/db.js';
+import { JWT_AUDIENCE, JWT_ISSUER } from '../controllers/authController.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 import { isValidObjectId } from '../utils/validation.js';
 
 // Protect Routes
@@ -40,7 +41,7 @@ const protect = async (req, res, next) => {
         algorithms: ['HS256'],
       });
     } catch (jwtError) {
-      console.error('Authentication error:', jwtError.message);
+      console.error('Authentication error:', sanitizeLogMessage(jwtError));
       return res.status(401).json({
         success: false,
         message: 'Invalid or expired token.',
@@ -54,6 +55,22 @@ const protect = async (req, res, next) => {
       });
     }
 
+    // Validate JWT issuer and audience without unexpectedly invalidating legitimate
+    // pre-existing legacy sessions that lack iss/aud (unless JWT_REQUIRE_ISS_AUD=true).
+    const requireIssAud = process.env.JWT_REQUIRE_ISS_AUD === 'true';
+    const hasIss = decoded.iss !== undefined;
+    const hasAud = decoded.aud !== undefined;
+    if (
+      (hasIss && decoded.iss !== JWT_ISSUER) ||
+      (hasAud && decoded.aud !== JWT_AUDIENCE) ||
+      (requireIssAud && (!hasIss || !hasAud))
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid or expired token.',
+      });
+    }
+
     // Find Logged-in User (explicitly exclude password hash as defense-in-depth)
     let user;
     try {
@@ -61,7 +78,7 @@ const protect = async (req, res, next) => {
     } catch (dbError) {
       console.error(
         'Authentication database error:',
-        sanitizeMongoMessage(dbError?.message)
+        sanitizeLogMessage(dbError)
       );
       return res.status(503).json({
         success: false,
@@ -95,7 +112,7 @@ const protect = async (req, res, next) => {
 
     return next();
   } catch (error) {
-    console.error('Authentication error:', error.message);
+    console.error('Authentication error:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

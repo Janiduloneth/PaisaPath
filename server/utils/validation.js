@@ -384,6 +384,30 @@ export const parseReminderDays = (value, { defaultValue = 3 } = {}) => {
   return { value: parsed };
 };
 
+export const parseDueDayOfMonth = (
+  value,
+  { defaultValue = 1, allowNull = false } = {}
+) => {
+  if (value === undefined) {
+    return { value: defaultValue };
+  }
+
+  if (value === null || (typeof value === 'string' && value.trim() === '')) {
+    return { value: allowNull ? null : defaultValue };
+  }
+
+  if (typeof value === 'boolean' || typeof value === 'object') {
+    return { error: 'Due day of month must be an integer between 1 and 31.' };
+  }
+
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 31) {
+    return { error: 'Due day of month must be an integer between 1 and 31.' };
+  }
+
+  return { value: parsed };
+};
+
 export const parseDateValue = (
   value,
   fieldLabel,

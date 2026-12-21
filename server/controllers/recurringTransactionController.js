@@ -9,6 +9,12 @@ import {
   getNextOccurrenceAfter,
 } from '../utils/recurringDateUtils.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import {
+  HttpAbortError,
+  TransactionNotSupportedError,
+  runInMongoTransaction,
+} from '../utils/mongoTransaction.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -161,7 +167,7 @@ export const createRecurringTransaction = async (req, res) => {
       const syncResult = await processDueRecurringTransactions(req.user._id);
       generatedCount = syncResult.generatedCount;
     } catch (syncError) {
-      console.error('RECURRING SYNC ERROR:', syncError.message);
+      console.error('RECURRING SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
     const refreshed =
@@ -177,7 +183,7 @@ export const createRecurringTransaction = async (req, res) => {
       data: refreshed,
     });
   } catch (error) {
-    console.error('CREATE RECURRING TRANSACTION ERROR:', error.message);
+    console.error('CREATE RECURRING TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     if (error?.name === 'ValidationError' || error?.name === 'CastError') {
       return res.status(400).json({
@@ -231,7 +237,7 @@ export const getRecurringTransactions = async (req, res) => {
       const syncResult = await processDueRecurringTransactions(req.user._id);
       generatedCount = syncResult.generatedCount;
     } catch (syncError) {
-      console.error('RECURRING SYNC ERROR:', syncError.message);
+      console.error('RECURRING SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
     const rules = await RecurringTransaction.find(query).sort({
@@ -249,7 +255,7 @@ export const getRecurringTransactions = async (req, res) => {
       data: list,
     });
   } catch (error) {
-    console.error('GET RECURRING TRANSACTIONS ERROR:', error.message);
+    console.error('GET RECURRING TRANSACTIONS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -285,7 +291,7 @@ export const getRecurringTransactionById = async (req, res) => {
       data: rule,
     });
   } catch (error) {
-    console.error('GET RECURRING TRANSACTION ERROR:', error.message);
+    console.error('GET RECURRING TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -471,7 +477,7 @@ export const updateRecurringTransaction = async (req, res) => {
       try {
         await processDueRecurringTransactions(req.user._id);
       } catch (syncError) {
-        console.error('RECURRING SYNC ERROR:', syncError.message);
+        console.error('RECURRING SYNC ERROR:', sanitizeLogMessage(syncError));
       }
     }
 
@@ -487,7 +493,7 @@ export const updateRecurringTransaction = async (req, res) => {
       data: refreshed,
     });
   } catch (error) {
-    console.error('UPDATE RECURRING TRANSACTION ERROR:', error.message);
+    console.error('UPDATE RECURRING TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -526,10 +532,17 @@ export const pauseRecurringTransaction = async (req, res) => {
     }
 
     const updated = await RecurringTransaction.findOneAndUpdate(
-      { _id: req.params.id, user: req.user._id },
+      { _id: req.params.id, user: req.user._id, status: 'active' },
       { $set: { status: 'paused' } },
       { new: true }
     );
+
+    if (!updated) {
+      return res.status(409).json({
+        success: false,
+        message: 'Recurring schedule status changed concurrently. Please refresh and try again.',
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -537,7 +550,7 @@ export const pauseRecurringTransaction = async (req, res) => {
       data: updated,
     });
   } catch (error) {
-    console.error('PAUSE RECURRING TRANSACTION ERROR:', error.message);
+    console.error('PAUSE RECURRING TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -602,7 +615,7 @@ export const resumeRecurringTransaction = async (req, res) => {
     const nextStatus = nextRunDate ? 'active' : 'completed';
 
     const updated = await RecurringTransaction.findOneAndUpdate(
-      { _id: req.params.id, user: req.user._id },
+      { _id: req.params.id, user: req.user._id, status: 'paused' },
       {
         $set: {
           status: nextStatus,
@@ -612,13 +625,20 @@ export const resumeRecurringTransaction = async (req, res) => {
       { new: true }
     );
 
+    if (!updated) {
+      return res.status(409).json({
+        success: false,
+        message: 'Recurring schedule status changed concurrently. Please refresh and try again.',
+      });
+    }
+
     let generatedCount = 0;
     if (nextStatus === 'active') {
       try {
         const syncResult = await processDueRecurringTransactions(req.user._id);
         generatedCount = syncResult.generatedCount;
       } catch (syncError) {
-        console.error('RECURRING SYNC ERROR:', syncError.message);
+        console.error('RECURRING SYNC ERROR:', sanitizeLogMessage(syncError));
       }
     }
 
@@ -638,7 +658,7 @@ export const resumeRecurringTransaction = async (req, res) => {
       data: refreshed,
     });
   } catch (error) {
-    console.error('RESUME RECURRING TRANSACTION ERROR:', error.message);
+    console.error('RESUME RECURRING TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -677,7 +697,7 @@ export const cancelRecurringTransaction = async (req, res) => {
     }
 
     const updated = await RecurringTransaction.findOneAndUpdate(
-      { _id: req.params.id, user: req.user._id },
+      { _id: req.params.id, user: req.user._id, status: existing.status },
       {
         $set: {
           status: 'cancelled',
@@ -687,13 +707,20 @@ export const cancelRecurringTransaction = async (req, res) => {
       { new: true }
     );
 
+    if (!updated) {
+      return res.status(409).json({
+        success: false,
+        message: 'Recurring schedule status changed concurrently. Please refresh and try again.',
+      });
+    }
+
     return res.status(200).json({
       success: true,
       message: 'Recurring transaction cancelled.',
       data: updated,
     });
   } catch (error) {
-    console.error('CANCEL RECURRING TRANSACTION ERROR:', error.message);
+    console.error('CANCEL RECURRING TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -702,7 +729,7 @@ export const cancelRecurringTransaction = async (req, res) => {
   }
 };
 
-// Delete a recurring transaction schedule (preserves already generated transactions)
+// Delete a recurring transaction schedule (transactional bill unlink; preserves already generated transactions)
 export const deleteRecurringTransaction = async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) {
@@ -712,38 +739,62 @@ export const deleteRecurringTransaction = async (req, res) => {
       });
     }
 
-    const deleted = await RecurringTransaction.findOneAndDelete({
-      _id: req.params.id,
-      user: req.user._id,
-    });
-
-    if (!deleted) {
-      return res.status(404).json({
-        success: false,
-        message: 'Recurring transaction not found.',
-      });
-    }
-
     const canUnlinkBills =
       mongoose.connection.readyState === 1 ||
       Object.prototype.hasOwnProperty.call(BillSubscription, 'updateMany');
-    if (canUnlinkBills) {
-      try {
-        await BillSubscription.updateMany(
-          { user: req.user._id, recurringRule: deleted._id },
-          { $set: { recurringRule: null } }
-        );
-      } catch (unlinkError) {
-        console.error('RECURRING BILL UNLINK ERROR:', unlinkError.message);
+
+    await runInMongoTransaction(async (session) => {
+      const findOpts = session ? { session } : undefined;
+
+      const deleted = await RecurringTransaction.findOneAndDelete(
+        { _id: req.params.id, user: req.user._id },
+        findOpts
+      );
+
+      if (!deleted) {
+        throw new HttpAbortError(404, 'Recurring transaction not found.');
       }
-    }
+
+      if (canUnlinkBills) {
+        try {
+          await BillSubscription.updateMany(
+            { user: req.user._id, recurringRule: deleted._id },
+            { $set: { recurringRule: null } },
+            findOpts
+          );
+        } catch (unlinkError) {
+          if (session) throw unlinkError;
+          console.error(
+            'RECURRING BILL UNLINK ERROR:',
+            sanitizeLogMessage(unlinkError)
+          );
+        }
+      }
+    });
 
     return res.status(200).json({
       success: true,
       message: 'Recurring transaction deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE RECURRING TRANSACTION ERROR:', error.message);
+    if (error instanceof HttpAbortError) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+      });
+    }
+    if (error instanceof TransactionNotSupportedError) {
+      console.error(
+        'DELETE RECURRING TRANSACTION POLICY ERROR:',
+        sanitizeLogMessage(error)
+      );
+      return res.status(503).json({
+        success: false,
+        message:
+          'Transactional storage is currently unavailable. Recurring schedule was not deleted.',
+      });
+    }
+    console.error('DELETE RECURRING TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -774,7 +825,7 @@ export const triggerRecurringProcessing = async (req, res) => {
       data: list,
     });
   } catch (error) {
-    console.error('PROCESS RECURRING TRANSACTIONS ERROR:', error.message);
+    console.error('PROCESS RECURRING TRANSACTIONS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

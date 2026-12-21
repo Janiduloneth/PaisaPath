@@ -11,6 +11,7 @@ import {
 } from '../utils/recurringDateUtils.js';
 import { estimateMonthlyBillingCost } from './billController.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 
 const roundPercent = roundPercentage;
 const toPlain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
@@ -394,7 +395,7 @@ export const getSavingsIntelligence = async (req, res) => {
       data: analysis,
     });
   } catch (error) {
-    console.error('SAVINGS INTELLIGENCE ERROR:', error.message);
+    console.error('SAVINGS INTELLIGENCE ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

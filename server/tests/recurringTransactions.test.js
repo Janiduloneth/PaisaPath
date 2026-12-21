@@ -142,7 +142,15 @@ describe('Recurring Transactions API & Idempotent Generator', () => {
       async findOneAndUpdate(query, update) {
         const item = recurringStore.find((entry) => matchesQuery(entry, query));
         if (!item) return null;
-        Object.assign(item, update.$set, { updatedAt: new Date() });
+        if (update?.$set) {
+          Object.assign(item, update.$set);
+        }
+        if (update?.$inc) {
+          for (const [k, delta] of Object.entries(update.$inc)) {
+            item[k] = (Number(item[k]) || 0) + Number(delta);
+          }
+        }
+        item.updatedAt = new Date();
         return item;
       },
       async findOneAndDelete(query) {

@@ -11,6 +11,7 @@ import {
 } from '../controllers/savingsPlanController.js';
 
 import protect from '../middleware/authMiddleware.js';
+import { financialMutationRateLimiter } from '../middleware/rateLimitMiddleware.js';
 
 const router = express.Router();
 
@@ -22,7 +23,11 @@ router.get('/', getSavingsPlans);
 router.put('/:id', updateSavingsPlan);
 router.patch('/:id/pause', pauseSavingsPlan);
 router.patch('/:id/resume', resumeSavingsPlan);
-router.post('/:id/record-contribution', recordPlanContribution);
+router.post(
+  '/:id/record-contribution',
+  financialMutationRateLimiter,
+  recordPlanContribution
+);
 router.delete('/:id', deleteSavingsPlan);
 
 export default router;

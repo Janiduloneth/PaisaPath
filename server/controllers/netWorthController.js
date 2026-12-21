@@ -3,6 +3,7 @@ import NetWorthSnapshot from '../models/NetWorthSnapshot.js';
 import DebtAccount from '../models/DebtAccount.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -121,7 +122,7 @@ export const getNetWorthOverview = async (req, res) => {
       history: snapshots,
     });
   } catch (error) {
-    console.error('GET NET WORTH ERROR:', error.message);
+    console.error('GET NET WORTH ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -225,7 +226,7 @@ export const createNetWorthItem = async (req, res) => {
       summary,
     });
   } catch (error) {
-    console.error('CREATE NET WORTH ITEM ERROR:', error.message);
+    console.error('CREATE NET WORTH ITEM ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -364,7 +365,7 @@ export const updateNetWorthItem = async (req, res) => {
       summary,
     });
   } catch (error) {
-    console.error('UPDATE NET WORTH ITEM ERROR:', error.message);
+    console.error('UPDATE NET WORTH ITEM ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -403,7 +404,7 @@ export const deleteNetWorthItem = async (req, res) => {
       summary,
     });
   } catch (error) {
-    console.error('DELETE NET WORTH ITEM ERROR:', error.message);
+    console.error('DELETE NET WORTH ITEM ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

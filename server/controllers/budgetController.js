@@ -6,6 +6,7 @@ import {
   isDateInBudgetRange,
 } from '../utils/budgetDateUtils.js';
 import { roundCurrency, roundPercentage } from '../utils/currencyUtils.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -224,7 +225,7 @@ export const createBudget = async (req, res) => {
     try {
       await syncBudgetAlertsForUser(req.user._id);
     } catch (syncError) {
-      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+      console.error('BUDGET ALERT SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
     return res.status(201).json({
@@ -233,7 +234,7 @@ export const createBudget = async (req, res) => {
       data: enrichedBudget,
     });
   } catch (error) {
-    console.error('CREATE BUDGET ERROR:', error.message);
+    console.error('CREATE BUDGET ERROR:', sanitizeLogMessage(error));
 
     if (error?.code === 11000) {
       return res.status(409).json({
@@ -290,7 +291,7 @@ export const getBudgets = async (req, res) => {
       data: enrichedBudgets,
     });
   } catch (error) {
-    console.error('GET BUDGETS ERROR:', error.message);
+    console.error('GET BUDGETS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -331,7 +332,7 @@ export const getBudgetById = async (req, res) => {
       data: enrichedBudget,
     });
   } catch (error) {
-    console.error('GET BUDGET ERROR:', error.message);
+    console.error('GET BUDGET ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -515,7 +516,7 @@ export const updateBudget = async (req, res) => {
     try {
       await syncBudgetAlertsForUser(req.user._id);
     } catch (syncError) {
-      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+      console.error('BUDGET ALERT SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
     return res.status(200).json({
@@ -524,7 +525,7 @@ export const updateBudget = async (req, res) => {
       data: enrichedBudget,
     });
   } catch (error) {
-    console.error('UPDATE BUDGET ERROR:', error.message);
+    console.error('UPDATE BUDGET ERROR:', sanitizeLogMessage(error));
 
     if (error?.code === 11000) {
       return res.status(409).json({
@@ -572,7 +573,7 @@ export const deleteBudget = async (req, res) => {
     try {
       await syncBudgetAlertsForUser(req.user._id);
     } catch (syncError) {
-      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+      console.error('BUDGET ALERT SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
     return res.status(200).json({
@@ -580,7 +581,7 @@ export const deleteBudget = async (req, res) => {
       message: 'Budget deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE BUDGET ERROR:', error.message);
+    console.error('DELETE BUDGET ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

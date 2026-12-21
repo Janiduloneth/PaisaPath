@@ -3,6 +3,7 @@ import UserPreference, {
 } from '../models/UserPreference.js';
 import { SUPPORTED_CURRENCY_CODES } from '../utils/currencyUtils.js';
 import { isPlainObject, parseReminderDays } from '../utils/validation.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 
 const SUPPORTED_CURRENCIES = SUPPORTED_CURRENCY_CODES;
 
@@ -62,7 +63,7 @@ export const getUserPreferences = async (req, res) => {
       data,
     });
   } catch (error) {
-    console.error('GET PREFERENCES ERROR:', error.message);
+    console.error('GET PREFERENCES ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -192,7 +193,7 @@ export const updateUserPreferences = async (req, res) => {
       data: mergeWithDefaults(saved, req.user._id),
     });
   } catch (error) {
-    console.error('UPDATE PREFERENCES ERROR:', error.message);
+    console.error('UPDATE PREFERENCES ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

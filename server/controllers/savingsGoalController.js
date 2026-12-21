@@ -3,6 +3,13 @@ import mongoose from 'mongoose';
 import SavingsGoal from '../models/SavingsGoal.js';
 import SavingsPlan from '../models/SavingsPlan.js';
 import { syncGoalMilestonesForUser } from '../services/goalMilestoneService.js';
+import { roundCurrency } from '../utils/currencyUtils.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import {
+  HttpAbortError,
+  TransactionNotSupportedError,
+  runInMongoTransaction,
+} from '../utils/mongoTransaction.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -147,7 +154,7 @@ export const createSavingsGoal = async (req, res) => {
     try {
       await syncGoalMilestonesForUser(req.user._id);
     } catch (syncError) {
-      console.error('GOAL MILESTONE SYNC ERROR:', syncError.message);
+      console.error('GOAL MILESTONE SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
     return res.status(201).json({
@@ -156,7 +163,7 @@ export const createSavingsGoal = async (req, res) => {
       goal,
     });
   } catch (error) {
-    console.error('CREATE SAVINGS GOAL ERROR:', error.message);
+    console.error('CREATE SAVINGS GOAL ERROR:', sanitizeLogMessage(error));
 
     if (error?.name === 'ValidationError' || error?.name === 'CastError') {
       return res.status(400).json({
@@ -185,7 +192,7 @@ export const getSavingsGoals = async (req, res) => {
       goals,
     });
   } catch (error) {
-    console.error('GET SAVINGS GOALS ERROR:', error.message);
+    console.error('GET SAVINGS GOALS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -221,7 +228,7 @@ export const getSavingsGoalById = async (req, res) => {
       goal,
     });
   } catch (error) {
-    console.error('GET SAVINGS GOAL ERROR:', error.message);
+    console.error('GET SAVINGS GOAL ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -405,6 +412,8 @@ export const updateSavingsGoal = async (req, res) => {
       {
         _id: req.params.id,
         user: req.user._id,
+        savedAmount: existingGoal.savedAmount,
+        targetAmount: existingGoal.targetAmount,
       },
       { $set: updateFields },
       {
@@ -414,16 +423,16 @@ export const updateSavingsGoal = async (req, res) => {
     );
 
     if (!goal) {
-      return res.status(404).json({
+      return res.status(409).json({
         success: false,
-        message: 'Savings goal not found.',
+        message: 'Savings goal was modified concurrently. Please refresh and try again.',
       });
     }
 
     try {
       await syncGoalMilestonesForUser(req.user._id);
     } catch (syncError) {
-      console.error('GOAL MILESTONE SYNC ERROR:', syncError.message);
+      console.error('GOAL MILESTONE SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
     return res.status(200).json({
@@ -432,7 +441,7 @@ export const updateSavingsGoal = async (req, res) => {
       goal,
     });
   } catch (error) {
-    console.error('UPDATE SAVINGS GOAL ERROR:', error.message);
+    console.error('UPDATE SAVINGS GOAL ERROR:', sanitizeLogMessage(error));
 
     if (error?.name === 'ValidationError' || error?.name === 'CastError') {
       return res.status(400).json({
@@ -448,7 +457,159 @@ export const updateSavingsGoal = async (req, res) => {
   }
 };
 
-// Delete a savings goal
+// POST /api/savings-goals/:id/add-money — atomic race-safe deposit preventing lost updates & target overflow
+export const addMoneyToSavingsGoal = async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid savings goal ID.',
+      });
+    }
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid request body.',
+      });
+    }
+
+    const parsedAmount = parsePositiveAmount(req.body.amount, 'Deposit amount');
+    if (parsedAmount.error) {
+      return res.status(400).json({
+        success: false,
+        message: parsedAmount.error,
+      });
+    }
+    const depositAmount = roundCurrency(parsedAmount.value);
+
+    const applyDeposit = async (session) => {
+      const findOpts = session ? { session } : undefined;
+      const updateOpts = session
+        ? { new: true, runValidators: true, session }
+        : { new: true, runValidators: true };
+
+      const existing = await SavingsGoal.findOne(
+        { _id: req.params.id, user: req.user._id },
+        null,
+        findOpts
+      );
+      if (!existing) {
+        throw new HttpAbortError(404, 'Savings goal not found.');
+      }
+
+      const currentSaved = roundCurrency(Number(existing.savedAmount) || 0);
+      const targetAmount = roundCurrency(Number(existing.targetAmount) || 0);
+      const remaining = roundCurrency(Math.max(0, targetAmount - currentSaved));
+
+      if (remaining <= 0) {
+        throw new HttpAbortError(
+          400,
+          'This savings goal has already reached 100% of its target.'
+        );
+      }
+
+      if (depositAmount > remaining) {
+        throw new HttpAbortError(
+          400,
+          `Deposit exceeds the remaining target amount (Rs. ${remaining.toLocaleString('en-US')}).`
+        );
+      }
+
+      const nextSavedAmount = roundCurrency(currentSaved + depositAmount);
+
+      const updated = await SavingsGoal.findOneAndUpdate(
+        {
+          _id: existing._id,
+          user: req.user._id,
+          savedAmount: existing.savedAmount,
+          targetAmount: existing.targetAmount,
+        },
+        { $set: { savedAmount: nextSavedAmount } },
+        updateOpts
+      );
+
+      if (!updated) {
+        const conflictErr = new Error('Savings goal balance changed concurrently.');
+        conflictErr.isConcurrencyConflict = true;
+        throw conflictErr;
+      }
+
+      return updated;
+    };
+
+    const { result: goal, atomic, executionMode } = await runInMongoTransaction(
+      async (session) => {
+        if (session) {
+          return applyDeposit(session);
+        }
+
+        const maxAttempts = 3;
+        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+          try {
+            return await applyDeposit(null);
+          } catch (err) {
+            if (err?.isConcurrencyConflict && attempt < maxAttempts) {
+              continue;
+            }
+            if (err?.isConcurrencyConflict) {
+              throw new HttpAbortError(
+                409,
+                'Savings goal balance changed concurrently. Please retry.'
+              );
+            }
+            throw err;
+          }
+        }
+      }
+    );
+
+    try {
+      await syncGoalMilestonesForUser(req.user._id);
+    } catch (syncError) {
+      console.error('GOAL MILESTONE SYNC ERROR:', sanitizeLogMessage(syncError));
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Deposit added to savings goal successfully.',
+      addedAmount: depositAmount,
+      goal,
+      meta: { atomic, executionMode },
+    });
+  } catch (error) {
+    if (error instanceof HttpAbortError) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+      });
+    }
+    if (error?.isConcurrencyConflict) {
+      return res.status(409).json({
+        success: false,
+        message: 'Savings goal balance changed concurrently. Please retry.',
+      });
+    }
+    if (error instanceof TransactionNotSupportedError) {
+      console.error(
+        'ADD MONEY TRANSACTION POLICY ERROR:',
+        sanitizeLogMessage(error)
+      );
+      return res.status(503).json({
+        success: false,
+        message:
+          'Transactional storage is currently unavailable. Deposit was not applied.',
+      });
+    }
+    console.error('ADD MONEY SAVINGS GOAL ERROR:', sanitizeLogMessage(error));
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to add money to savings goal.',
+    });
+  }
+};
+
+// Delete a savings goal (transactional cascade cancellation of linked savings plans)
 export const deleteSavingsGoal = async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) {
@@ -458,36 +619,47 @@ export const deleteSavingsGoal = async (req, res) => {
       });
     }
 
-    const goal = await SavingsGoal.findOneAndDelete({
-      _id: req.params.id,
-      user: req.user._id,
-    });
-
-    if (!goal) {
-      return res.status(404).json({
-        success: false,
-        message: 'Savings goal not found.',
-      });
-    }
-
     const canCleanupPlans =
       mongoose.connection.readyState === 1 ||
       Object.prototype.hasOwnProperty.call(SavingsPlan, 'updateMany');
-    if (canCleanupPlans) {
-      try {
-        await SavingsPlan.updateMany(
-          { user: req.user._id, goal: goal._id, status: { $in: ['active', 'paused'] } },
-          { $set: { status: 'cancelled', nextContributionDate: null } }
-        );
-      } catch (planCleanupError) {
-        console.error('GOAL PLAN CLEANUP ERROR:', planCleanupError.message);
+
+    await runInMongoTransaction(async (session) => {
+      const findOpts = session ? { session } : undefined;
+
+      const goal = await SavingsGoal.findOneAndDelete(
+        { _id: req.params.id, user: req.user._id },
+        findOpts
+      );
+
+      if (!goal) {
+        throw new HttpAbortError(404, 'Savings goal not found.');
       }
-    }
+
+      if (canCleanupPlans) {
+        try {
+          await SavingsPlan.updateMany(
+            {
+              user: req.user._id,
+              goal: goal._id,
+              status: { $in: ['active', 'paused'] },
+            },
+            { $set: { status: 'cancelled', nextContributionDate: null } },
+            findOpts
+          );
+        } catch (planCleanupError) {
+          if (session) throw planCleanupError;
+          console.error(
+            'GOAL PLAN CLEANUP ERROR:',
+            sanitizeLogMessage(planCleanupError)
+          );
+        }
+      }
+    });
 
     try {
       await syncGoalMilestonesForUser(req.user._id);
     } catch (syncError) {
-      console.error('GOAL MILESTONE SYNC ERROR:', syncError.message);
+      console.error('GOAL MILESTONE SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
     return res.status(200).json({
@@ -495,7 +667,24 @@ export const deleteSavingsGoal = async (req, res) => {
       message: 'Savings goal deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE SAVINGS GOAL ERROR:', error.message);
+    if (error instanceof HttpAbortError) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+      });
+    }
+    if (error instanceof TransactionNotSupportedError) {
+      console.error(
+        'DELETE SAVINGS GOAL TRANSACTION POLICY ERROR:',
+        sanitizeLogMessage(error)
+      );
+      return res.status(503).json({
+        success: false,
+        message:
+          'Transactional storage is currently unavailable. Savings goal was not deleted.',
+      });
+    }
+    console.error('DELETE SAVINGS GOAL ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

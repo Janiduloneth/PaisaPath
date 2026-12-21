@@ -33,6 +33,7 @@ import {
   getSavingsGoals,
   addSavingsGoal,
   updateSavingsGoal,
+  addMoneyToSavingsGoal,
   deleteSavingsGoal,
   getBudgets,
   getNotifications,
@@ -1299,17 +1300,16 @@ useEffect(() => {
     try {
       setAddingMoney(true)
 
-      const newSavedAmount = round2(currentSaved + amount)
+      const updatedGoal = await addMoneyToSavingsGoal(goal._id, amount)
+      const newSavedAmount = Number(
+        updatedGoal?.savedAmount ?? round2(currentSaved + amount)
+      )
 
       const oldProgress =
         (currentSaved / targetAmount) * 100
 
       const newProgress =
         (newSavedAmount / targetAmount) * 100
-
-      await updateSavingsGoal(goal._id, {
-        savedAmount: newSavedAmount,
-      })
 
       if (savingsNotificationsEnabled) {
         const milestones = [25, 50, 75, 100]
@@ -2476,8 +2476,14 @@ useEffect(() => {
                   onClick={async () => {
                     try {
                       await logoutAllDevices()
-                    } finally {
                       resetSessionState()
+                    } catch (error) {
+                      setShowProfileMenu(false)
+                      showToast(
+                        error.message ||
+                          'Failed to sign out of all devices. Please try again.',
+                        'error'
+                      )
                     }
                   }}
                 >

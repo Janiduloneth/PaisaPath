@@ -11,6 +11,7 @@ import {
 } from '../controllers/billController.js';
 
 import protect from '../middleware/authMiddleware.js';
+import { financialMutationRateLimiter } from '../middleware/rateLimitMiddleware.js';
 
 const router = express.Router();
 
@@ -21,7 +22,7 @@ router.post('/', createBill);
 router.get('/', getBills);
 router.get('/:id', getBillById);
 router.put('/:id', updateBill);
-router.patch('/:id/pay', markBillPaid);
+router.patch('/:id/pay', financialMutationRateLimiter, markBillPaid);
 router.patch('/:id/unpaid', markBillUnpaid);
 router.delete('/:id', deleteBill);
 

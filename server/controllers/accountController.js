@@ -121,7 +121,7 @@ export const createAccount = async (req, res) => {
       data: created,
     });
   } catch (error) {
-    console.error('CREATE ACCOUNT ERROR:', error.message);
+    console.error('CREATE ACCOUNT ERROR:', sanitizeMongoMessage(error?.message));
     return res.status(500).json({ success: false, message: 'Failed to create account.' });
   }
 };
@@ -159,7 +159,7 @@ export const getAccounts = async (req, res) => {
       transfers: transfers.slice(0, 20),
     });
   } catch (error) {
-    console.error('GET ACCOUNTS ERROR:', error.message);
+    console.error('GET ACCOUNTS ERROR:', sanitizeMongoMessage(error?.message));
     return res.status(500).json({ success: false, message: 'Failed to retrieve accounts.' });
   }
 };
@@ -260,7 +260,7 @@ export const updateAccount = async (req, res) => {
       data: updated,
     });
   } catch (error) {
-    console.error('UPDATE ACCOUNT ERROR:', error.message);
+    console.error('UPDATE ACCOUNT ERROR:', sanitizeMongoMessage(error?.message));
     return res.status(500).json({ success: false, message: 'Failed to update account.' });
   }
 };
@@ -533,6 +533,13 @@ export const transferBetweenAccounts = async (req, res) => {
       });
     }
 
+    if (error?.isConcurrencyConflict) {
+      return res.status(409).json({
+        success: false,
+        message: 'Account balance changed concurrently. Please retry the transfer.',
+      });
+    }
+
     if (error?.code === 11000) {
       return res.status(409).json({
         success: false,
@@ -556,53 +563,85 @@ export const deleteAccount = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid account ID.' });
     }
 
-    const existing = await Account.findOne({
-      _id: req.params.id,
-      user: req.user._id,
-    });
-    if (!existing) {
-      return res.status(404).json({ success: false, message: 'Account not found.' });
-    }
+    const canCountTransfers = typeof AccountTransfer.countDocuments === 'function';
+    const canUnlinkTransactions = typeof Transaction.updateMany === 'function';
 
-    if (typeof AccountTransfer.countDocuments === 'function') {
-      const linkedTransfers = await AccountTransfer.countDocuments({
-        user: req.user._id,
-        $or: [{ fromAccount: existing._id }, { toAccount: existing._id }],
-      });
-      if (linkedTransfers > 0) {
-        return res.status(409).json({
-          success: false,
-          message:
-            'This account has recorded transfer history and cannot be deleted without losing transfer traceability. You can edit its balance or rename it instead.',
-        });
+    await runInMongoTransaction(async (session) => {
+      const findOpts = session ? { session } : undefined;
+
+      const existing = await Account.findOne(
+        { _id: req.params.id, user: req.user._id },
+        null,
+        findOpts
+      );
+      if (!existing) {
+        throw new HttpAbortError(404, 'Account not found.');
       }
-    }
 
-    const deleted = await Account.findOneAndDelete({
-      _id: req.params.id,
-      user: req.user._id,
-    });
-    if (!deleted) {
-      return res.status(404).json({ success: false, message: 'Account not found.' });
-    }
-
-    if (typeof Transaction.updateMany === 'function') {
-      try {
-        await Transaction.updateMany(
-          { user: req.user._id, account: deleted._id },
-          { $set: { account: null } }
+      if (canCountTransfers) {
+        const linkedTransfers = await AccountTransfer.countDocuments(
+          {
+            user: req.user._id,
+            $or: [{ fromAccount: existing._id }, { toAccount: existing._id }],
+          },
+          findOpts
         );
-      } catch (unlinkErr) {
-        console.error('ACCOUNT UNLINK TRANSACTIONS ERROR:', unlinkErr.message);
+        if (linkedTransfers > 0) {
+          throw new HttpAbortError(
+            409,
+            'This account has recorded transfer history and cannot be deleted without losing transfer traceability. You can edit its balance or rename it instead.'
+          );
+        }
       }
-    }
+
+      const deleted = await Account.findOneAndDelete(
+        { _id: req.params.id, user: req.user._id },
+        findOpts
+      );
+      if (!deleted) {
+        throw new HttpAbortError(404, 'Account not found.');
+      }
+
+      if (canUnlinkTransactions) {
+        try {
+          await Transaction.updateMany(
+            { user: req.user._id, account: deleted._id },
+            { $set: { account: null } },
+            findOpts
+          );
+        } catch (unlinkErr) {
+          if (session) throw unlinkErr;
+          console.error(
+            'ACCOUNT UNLINK TRANSACTIONS ERROR:',
+            sanitizeMongoMessage(unlinkErr?.message)
+          );
+        }
+      }
+    });
 
     return res.status(200).json({
       success: true,
       message: 'Account deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE ACCOUNT ERROR:', error.message);
+    if (error instanceof HttpAbortError) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+      });
+    }
+    if (error instanceof TransactionNotSupportedError) {
+      console.error(
+        'DELETE ACCOUNT TRANSACTION POLICY ERROR:',
+        sanitizeMongoMessage(error.message)
+      );
+      return res.status(503).json({
+        success: false,
+        message:
+          'Transactional storage is currently unavailable. Account was not deleted.',
+      });
+    }
+    console.error('DELETE ACCOUNT ERROR:', sanitizeMongoMessage(error?.message));
     return res.status(500).json({ success: false, message: 'Failed to delete account.' });
   }
 };

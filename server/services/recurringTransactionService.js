@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import RecurringTransaction from '../models/RecurringTransaction.js';
 import Transaction from '../models/Transaction.js';
 import { syncBudgetAlertsForUser } from './budgetAlertService.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 import {
   dateKeyToTransactionDate,
   getColomboTodayKey,
@@ -52,7 +53,7 @@ export const processDueRecurringTransactions = async (
   for (const rule of activeRules) {
     if (!rule.nextRunDate) {
       await RecurringTransaction.findOneAndUpdate(
-        { _id: rule._id, user: userId },
+        { _id: rule._id, user: userId, status: 'active', nextRunDate: null },
         { $set: { status: 'completed', nextRunDate: null } },
         { new: true }
       );
@@ -62,7 +63,12 @@ export const processDueRecurringTransactions = async (
     // If the rule's nextRunDate is already past its endDate, mark completed
     if (rule.endDate && rule.nextRunDate > rule.endDate) {
       await RecurringTransaction.findOneAndUpdate(
-        { _id: rule._id, user: userId },
+        {
+          _id: rule._id,
+          user: userId,
+          status: 'active',
+          nextRunDate: rule.nextRunDate,
+        },
         { $set: { status: 'completed', nextRunDate: null } },
         { new: true }
       );
@@ -142,18 +148,40 @@ export const processDueRecurringTransactions = async (
       cursorKey !== rule.nextRunDate ||
       status !== rule.status
     ) {
-      await RecurringTransaction.findOneAndUpdate(
-        { _id: rule._id, user: userId },
-        {
-          $set: {
-            nextRunDate: cursorKey,
-            lastGeneratedDate: lastGenerated,
-            occurrenceCount,
-            status,
-          },
+      // Guard by status:'active' and original nextRunDate so a concurrent sync cannot
+      // clobber occurrenceCount or resurrect a rule that was paused/cancelled mid-sync.
+      const updatePayload = {
+        $set: {
+          nextRunDate: cursorKey,
+          lastGeneratedDate: lastGenerated,
+          status,
         },
+      };
+      if (generatedForRule > 0) {
+        updatePayload.$inc = { occurrenceCount: generatedForRule };
+      }
+
+      const advanced = await RecurringTransaction.findOneAndUpdate(
+        {
+          _id: rule._id,
+          user: userId,
+          status: 'active',
+          nextRunDate: rule.nextRunDate,
+        },
+        updatePayload,
         { new: true }
       );
+
+      // If another concurrent sync already advanced nextRunDate (or the rule was paused/cancelled
+      // mid-sync) after THIS sync actually inserted new unique transactions, record ONLY our
+      // generatedForRule delta without modifying status or nextRunDate.
+      if (!advanced && generatedForRule > 0) {
+        await RecurringTransaction.findOneAndUpdate(
+          { _id: rule._id, user: userId },
+          { $inc: { occurrenceCount: generatedForRule } },
+          { new: true }
+        );
+      }
     }
   }
 
@@ -161,7 +189,7 @@ export const processDueRecurringTransactions = async (
     try {
       await syncBudgetAlertsForUser(userId, referenceDate);
     } catch (syncError) {
-      console.error('RECURRING BUDGET ALERT SYNC ERROR:', syncError.message);
+      console.error('RECURRING BUDGET ALERT SYNC ERROR:', sanitizeLogMessage(syncError));
     }
   }
 

@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import DebtAccount from '../models/DebtAccount.js';
 import Transaction from '../models/Transaction.js';
 import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
@@ -7,9 +8,17 @@ import {
   getOccurrenceDateKey,
 } from '../utils/recurringDateUtils.js';
 import { roundCurrency, roundDecimal } from '../utils/currencyUtils.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import {
+  HttpAbortError,
+  TransactionNotSupportedError,
+  parseIdempotencyKey,
+  runInMongoTransaction,
+} from '../utils/mongoTransaction.js';
 import {
   isPlainObject,
   isValidObjectId,
+  parseDueDayOfMonth,
   parseNonNegativeAmount,
   parseOptionalString,
   parsePositiveAmount,
@@ -274,16 +283,17 @@ export const createDebtAccount = async (req, res) => {
       });
     }
 
-    const dueDay =
-      dueDayOfMonth === undefined || dueDayOfMonth === '' || dueDayOfMonth === null
-        ? 1
-        : Number(dueDayOfMonth);
-    if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+    const parsedDueDay = parseDueDayOfMonth(dueDayOfMonth, {
+      defaultValue: 1,
+      allowNull: false,
+    });
+    if (parsedDueDay.error) {
       return res.status(400).json({
         success: false,
-        message: 'Due day of month must be an integer between 1 and 31.',
+        message: parsedDueDay.error,
       });
     }
+    const dueDay = parsedDueDay.value;
 
     const parsedNotes = parseOptionalString(notes, 'Notes', {
       maxLength: 500,
@@ -313,7 +323,7 @@ export const createDebtAccount = async (req, res) => {
       data: enrichDebt(created, getColomboTodayKey()),
     });
   } catch (error) {
-    console.error('CREATE DEBT ERROR:', error.message);
+    console.error('CREATE DEBT ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -342,7 +352,7 @@ export const getDebtAccounts = async (req, res) => {
       data: enriched,
     });
   } catch (error) {
-    console.error('GET DEBTS ERROR:', error.message);
+    console.error('GET DEBTS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -454,18 +464,17 @@ export const updateDebtAccount = async (req, res) => {
     }
 
     if (hasOwn(req.body, 'dueDayOfMonth')) {
-      if (req.body.dueDayOfMonth === null || req.body.dueDayOfMonth === '') {
-        updateFields.dueDayOfMonth = null;
-      } else {
-        const day = Number(req.body.dueDayOfMonth);
-        if (!Number.isInteger(day) || day < 1 || day > 31) {
-          return res.status(400).json({
-            success: false,
-            message: 'Due day of month must be an integer between 1 and 31.',
-          });
-        }
-        updateFields.dueDayOfMonth = day;
+      const parsedDueDay = parseDueDayOfMonth(req.body.dueDayOfMonth, {
+        defaultValue: null,
+        allowNull: true,
+      });
+      if (parsedDueDay.error) {
+        return res.status(400).json({
+          success: false,
+          message: parsedDueDay.error,
+        });
       }
+      updateFields.dueDayOfMonth = parsedDueDay.value;
     }
 
     if (hasOwn(req.body, 'notes')) {
@@ -505,7 +514,7 @@ export const updateDebtAccount = async (req, res) => {
       data: enrichDebt(updated, getColomboTodayKey()),
     });
   } catch (error) {
-    console.error('UPDATE DEBT ERROR:', error.message);
+    console.error('UPDATE DEBT ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -539,73 +548,200 @@ export const recordDebtPayment = async (req, res) => {
       });
     }
 
-    const debt = await DebtAccount.findOne({
-      _id: req.params.id,
-      user: req.user._id,
-    });
-
-    if (!debt) {
-      return res.status(404).json({
-        success: false,
-        message: 'Debt account not found.',
-      });
-    }
-
-    const currentBalance = roundCurrency(Number(debt.principalBalance) || 0);
-    if (currentBalance <= 0) {
+    const parsedIdempotency = parseIdempotencyKey(req);
+    if (parsedIdempotency.error) {
       return res.status(400).json({
         success: false,
-        message: 'This debt account is already paid off.',
+        message: parsedIdempotency.error,
       });
     }
-
-    const applied = roundCurrency(Math.min(parsedAmount.value, currentBalance));
-    const newBalance = roundCurrency(Math.max(0, currentBalance - applied));
+    const idempotencyKey = parsedIdempotency.value;
+    const debtPaymentKey = idempotencyKey ? `idem:${idempotencyKey}` : null;
+    const recordTransaction = req.body.recordTransaction !== false;
+    if (idempotencyKey && !recordTransaction) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Idempotency-Key requires recordTransaction to be enabled so duplicate payments can be persisted and verified.',
+      });
+    }
     const todayKey = getColomboTodayKey();
 
-    const updated = await DebtAccount.findOneAndUpdate(
-      { _id: debt._id, user: req.user._id },
-      {
-        $set: {
-          principalBalance: newBalance,
-          status: newBalance === 0 ? 'paid_off' : 'active',
-        },
-      },
-      { new: true }
+    const canQueryTx =
+      mongoose.connection.readyState === 1 ||
+      Transaction.findOne !== mongoose.Model.findOne;
+
+    const { result, atomic, executionMode } = await runInMongoTransaction(
+      async (session) => {
+        const findOpts = session ? { session } : undefined;
+        const updateOpts = session ? { new: true, session } : { new: true };
+
+        if (debtPaymentKey && recordTransaction && canQueryTx) {
+          const existingTx = await Transaction.findOne(
+            {
+              user: req.user._id,
+              debtAccount: req.params.id,
+              debtPaymentKey,
+            },
+            null,
+            findOpts
+          );
+          if (existingTx) {
+            throw new HttpAbortError(
+              409,
+              'This debt payment has already been recorded.',
+              { duplicate: true, transaction: existingTx }
+            );
+          }
+        }
+
+        const debt = await DebtAccount.findOne(
+          { _id: req.params.id, user: req.user._id },
+          null,
+          findOpts
+        );
+
+        if (!debt) {
+          throw new HttpAbortError(404, 'Debt account not found.');
+        }
+
+        const currentBalance = roundCurrency(Number(debt.principalBalance) || 0);
+        if (currentBalance <= 0) {
+          throw new HttpAbortError(400, 'This debt account is already paid off.');
+        }
+
+        const applied = roundCurrency(Math.min(parsedAmount.value, currentBalance));
+        const newBalance = roundCurrency(Math.max(0, currentBalance - applied));
+
+        const updated = await DebtAccount.findOneAndUpdate(
+          {
+            _id: debt._id,
+            user: req.user._id,
+            principalBalance: debt.principalBalance,
+          },
+          {
+            $set: {
+              principalBalance: newBalance,
+              status: newBalance === 0 ? 'paid_off' : 'active',
+            },
+          },
+          updateOpts
+        );
+
+        if (!updated) {
+          throw new HttpAbortError(
+            409,
+            'Debt balance changed concurrently. Please retry the payment.'
+          );
+        }
+
+        let createdTransaction = null;
+        if (recordTransaction) {
+          const txPayload = {
+            user: req.user._id,
+            name: `${debt.name} Payment`,
+            amount: applied,
+            category: 'Debt Repayment',
+            type: 'expense',
+            date: dateKeyToTransactionDate(todayKey),
+            description: debt.lender ? `Paid to ${debt.lender}` : 'Debt repayment',
+            debtAccount: debt._id,
+            ...(debtPaymentKey ? { debtPaymentKey } : {}),
+          };
+
+          try {
+            createdTransaction = session
+              ? (await Transaction.create([txPayload], { session }))[0]
+              : await Transaction.create(txPayload);
+          } catch (txCreateError) {
+            if (!session) {
+              try {
+                const rolledBack = await DebtAccount.findOneAndUpdate(
+                  {
+                    _id: debt._id,
+                    user: req.user._id,
+                    principalBalance: newBalance,
+                  },
+                  {
+                    $set: {
+                      principalBalance: debt.principalBalance,
+                      status: debt.status,
+                    },
+                  },
+                  { new: true }
+                );
+                if (!rolledBack) {
+                  console.warn(
+                    'DEBT PAYMENT ROLLBACK RECONCILIATION WARNING:',
+                    sanitizeLogMessage(
+                      `Debt ${debt._id} balance changed concurrently before rollback; original balance was not overwritten.`
+                    )
+                  );
+                }
+              } catch (rollbackError) {
+                console.error(
+                  'DEBT PAYMENT ROLLBACK ERROR:',
+                  sanitizeLogMessage(rollbackError)
+                );
+              }
+            }
+            throw txCreateError;
+          }
+        }
+
+        return { debt, updated, applied, newBalance, createdTransaction };
+      }
     );
 
-    const recordTransaction = req.body.recordTransaction !== false;
-    let createdTransaction = null;
     if (recordTransaction) {
-      createdTransaction = await Transaction.create({
-        user: req.user._id,
-        name: `${debt.name} Payment`,
-        amount: applied,
-        category: 'Debt Repayment',
-        type: 'expense',
-        date: dateKeyToTransactionDate(todayKey),
-        description: debt.lender ? `Paid to ${debt.lender}` : 'Debt repayment',
-      });
-
       try {
         await syncBudgetAlertsForUser(req.user._id);
       } catch (syncError) {
-        console.error('DEBT PAYMENT ALERT SYNC ERROR:', syncError.message);
+        console.error(
+          'DEBT PAYMENT ALERT SYNC ERROR:',
+          sanitizeLogMessage(syncError)
+        );
       }
     }
 
     return res.status(200).json({
       success: true,
       message:
-        newBalance === 0
-          ? `Payment recorded—"${debt.name}" is now paid off!`
-          : `Payment of Rs. ${applied.toLocaleString('en-US')} recorded.`,
-      appliedAmount: applied,
-      transaction: createdTransaction,
-      data: enrichDebt(updated, todayKey),
+        result.newBalance === 0
+          ? `Payment recorded—"${result.debt.name}" is now paid off!`
+          : `Payment of Rs. ${result.applied.toLocaleString('en-US')} recorded.`,
+      appliedAmount: result.applied,
+      transaction: result.createdTransaction,
+      data: enrichDebt(result.updated, todayKey),
+      meta: { atomic, executionMode },
     });
   } catch (error) {
-    console.error('RECORD DEBT PAYMENT ERROR:', error.message);
+    if (error instanceof HttpAbortError) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+        ...error.extra,
+      });
+    }
+    if (error instanceof TransactionNotSupportedError) {
+      console.error(
+        'DEBT PAYMENT TRANSACTION POLICY ERROR:',
+        sanitizeLogMessage(error)
+      );
+      return res.status(503).json({
+        success: false,
+        message:
+          'Transactional storage is currently unavailable. Debt payment was not applied.',
+      });
+    }
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        duplicate: true,
+        message: 'This debt payment has already been recorded.',
+      });
+    }
+    console.error('RECORD DEBT PAYMENT ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -641,7 +777,7 @@ export const deleteDebtAccount = async (req, res) => {
       message: 'Debt account deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE DEBT ERROR:', error.message);
+    console.error('DELETE DEBT ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

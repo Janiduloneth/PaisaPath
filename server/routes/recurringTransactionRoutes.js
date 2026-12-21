@@ -13,6 +13,7 @@ import {
 } from '../controllers/recurringTransactionController.js';
 
 import protect from '../middleware/authMiddleware.js';
+import { financialMutationRateLimiter } from '../middleware/rateLimitMiddleware.js';
 
 const router = express.Router();
 
@@ -20,7 +21,7 @@ const router = express.Router();
 router.use(protect);
 
 // Static collection routes first
-router.post('/process', triggerRecurringProcessing);
+router.post('/process', financialMutationRateLimiter, triggerRecurringProcessing);
 router.post('/', createRecurringTransaction);
 router.get('/', getRecurringTransactions);
 

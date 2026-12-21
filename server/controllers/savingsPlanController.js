@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import SavingsPlan from '../models/SavingsPlan.js';
 import SavingsGoal from '../models/SavingsGoal.js';
 import Transaction from '../models/Transaction.js';
@@ -10,6 +11,13 @@ import {
   getNextOccurrenceAfter,
 } from '../utils/recurringDateUtils.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+import {
+  HttpAbortError,
+  TransactionNotSupportedError,
+  parseIdempotencyKey,
+  runInMongoTransaction,
+} from '../utils/mongoTransaction.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -167,7 +175,7 @@ export const createSavingsPlan = async (req, res) => {
       data: enriched,
     });
   } catch (error) {
-    console.error('CREATE SAVINGS PLAN ERROR:', error.message);
+    console.error('CREATE SAVINGS PLAN ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -207,7 +215,7 @@ export const getSavingsPlans = async (req, res) => {
       data: enriched,
     });
   } catch (error) {
-    console.error('GET SAVINGS PLANS ERROR:', error.message);
+    console.error('GET SAVINGS PLANS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -385,7 +393,7 @@ export const updateSavingsPlan = async (req, res) => {
       data: enriched,
     });
   } catch (error) {
-    console.error('UPDATE SAVINGS PLAN ERROR:', error.message);
+    console.error('UPDATE SAVINGS PLAN ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -424,10 +432,17 @@ export const pauseSavingsPlan = async (req, res) => {
     }
 
     const updated = await SavingsPlan.findOneAndUpdate(
-      { _id: req.params.id, user: req.user._id },
+      { _id: req.params.id, user: req.user._id, status: 'active' },
       { $set: { status: 'paused' } },
       { new: true }
     );
+
+    if (!updated) {
+      return res.status(409).json({
+        success: false,
+        message: 'Savings plan status changed concurrently. Please refresh and try again.',
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -435,7 +450,7 @@ export const pauseSavingsPlan = async (req, res) => {
       data: updated,
     });
   } catch (error) {
-    console.error('PAUSE SAVINGS PLAN ERROR:', error.message);
+    console.error('PAUSE SAVINGS PLAN ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -496,7 +511,7 @@ export const resumeSavingsPlan = async (req, res) => {
         : null;
 
     const updated = await SavingsPlan.findOneAndUpdate(
-      { _id: req.params.id, user: req.user._id },
+      { _id: req.params.id, user: req.user._id, status: 'paused' },
       {
         $set: {
           status: nextDate ? 'active' : 'completed',
@@ -506,6 +521,13 @@ export const resumeSavingsPlan = async (req, res) => {
       { new: true }
     );
 
+    if (!updated) {
+      return res.status(409).json({
+        success: false,
+        message: 'Savings plan status changed concurrently. Please refresh and try again.',
+      });
+    }
+
     return res.status(200).json({
       success: true,
       message: nextDate
@@ -514,7 +536,7 @@ export const resumeSavingsPlan = async (req, res) => {
       data: updated,
     });
   } catch (error) {
-    console.error('RESUME SAVINGS PLAN ERROR:', error.message);
+    console.error('RESUME SAVINGS PLAN ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -524,54 +546,14 @@ export const resumeSavingsPlan = async (req, res) => {
 };
 
 // Explicitly user-confirmed contribution recording (never runs automatically on real money!)
+// Executes Goal update + Saving Transaction + Plan progression atomically inside a MongoDB transaction
+// with idempotency protection, optimistic concurrency guards, and standalone compensating rollback.
 export const recordPlanContribution = async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid savings plan ID.',
-      });
-    }
-
-    const plan = await SavingsPlan.findOne({
-      _id: req.params.id,
-      user: req.user._id,
-    });
-
-    if (!plan) {
-      return res.status(404).json({
-        success: false,
-        message: 'Savings plan not found.',
-      });
-    }
-
-    if (plan.status !== 'active') {
-      return res.status(400).json({
-        success: false,
-        message: 'Resume this savings plan before recording a contribution.',
-      });
-    }
-
-    const goal = await SavingsGoal.findOne({
-      _id: plan.goal,
-      user: req.user._id,
-    });
-
-    if (!goal) {
-      return res.status(404).json({
-        success: false,
-        message: 'Linked savings goal not found.',
-      });
-    }
-
-    const remainingNeeded = roundCurrency(
-      Math.max(0, Number(goal.targetAmount) - Number(goal.savedAmount || 0))
-    );
-
-    if (remainingNeeded <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'This savings goal has already reached 100% of its target.',
       });
     }
 
@@ -582,88 +564,282 @@ export const recordPlanContribution = async (req, res) => {
       });
     }
 
-    const requestedAmount =
-      req.body?.amount !== undefined
-        ? parsePositiveAmount(req.body.amount, 'Contribution amount')
-        : { value: Number(plan.contributionAmount) };
-
-    if (requestedAmount.error) {
+    const parsedIdempotency = parseIdempotencyKey(req);
+    if (parsedIdempotency.error) {
       return res.status(400).json({
         success: false,
-        message: requestedAmount.error,
+        message: parsedIdempotency.error,
       });
     }
+    const idempotencyKey = parsedIdempotency.value;
+    const contributionKey = idempotencyKey ? `idem:${idempotencyKey}` : null;
 
-    const appliedAmount = roundCurrency(
-      Math.min(requestedAmount.value, remainingNeeded)
-    );
-    const newSavedAmount = roundCurrency(
-      Number(goal.savedAmount || 0) + appliedAmount
-    );
-    const todayKey = getColomboTodayKey();
-
-    const updatedGoal = await SavingsGoal.findOneAndUpdate(
-      { _id: goal._id, user: req.user._id },
-      { $set: { savedAmount: newSavedAmount } },
-      { new: true, runValidators: true }
-    );
+    if (req.body?.amount !== undefined) {
+      const preCheck = parsePositiveAmount(req.body.amount, 'Contribution amount');
+      if (preCheck.error) {
+        return res.status(400).json({
+          success: false,
+          message: preCheck.error,
+        });
+      }
+    }
 
     const recordTransaction = req.body?.recordTransaction !== false;
-    let createdTransaction = null;
-    if (recordTransaction) {
-      createdTransaction = await Transaction.create({
-        user: req.user._id,
-        name: `${goal.name} Savings Contribution`,
-        amount: appliedAmount,
-        category: goal.category || 'Savings',
-        type: 'saving',
-        date: dateKeyToTransactionDate(todayKey),
-        description: `Recorded from savings plan "${plan.name}"`,
+    if (idempotencyKey && !recordTransaction) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Idempotency-Key requires recordTransaction to be enabled so duplicate contributions can be persisted and verified.',
       });
     }
+    const todayKey = getColomboTodayKey();
+    const canQueryTx =
+      mongoose.connection.readyState === 1 ||
+      Transaction.findOne !== mongoose.Model.findOne;
 
-    const goalCompleted = newSavedAmount >= Number(goal.targetAmount);
-    const nextDate = goalCompleted
-      ? null
-      : getNextOccurrenceAfter(
-          plan.startDate,
-          plan.frequency,
-          plan.nextContributionDate || todayKey
+    const { result, atomic, executionMode } = await runInMongoTransaction(
+      async (session) => {
+        const findOpts = session ? { session } : undefined;
+        const updateOpts = session ? { new: true, session } : { new: true };
+        const goalUpdateOpts = session
+          ? { new: true, runValidators: true, session }
+          : { new: true, runValidators: true };
+
+        if (contributionKey && recordTransaction && canQueryTx) {
+          const existingTx = await Transaction.findOne(
+            {
+              user: req.user._id,
+              savingsPlan: req.params.id,
+              savingsContributionKey: contributionKey,
+            },
+            null,
+            findOpts
+          );
+          if (existingTx) {
+            throw new HttpAbortError(
+              409,
+              'This savings plan contribution has already been recorded.',
+              { duplicate: true, transaction: existingTx }
+            );
+          }
+        }
+
+        const plan = await SavingsPlan.findOne(
+          { _id: req.params.id, user: req.user._id },
+          null,
+          findOpts
         );
-    const nextValidDate =
-      nextDate && (!plan.endDate || nextDate <= plan.endDate) ? nextDate : null;
+        if (!plan) {
+          throw new HttpAbortError(404, 'Savings plan not found.');
+        }
+        if (plan.status !== 'active') {
+          throw new HttpAbortError(
+            400,
+            'Resume this savings plan before recording a contribution.'
+          );
+        }
 
-    const updatedPlan = await SavingsPlan.findOneAndUpdate(
-      { _id: plan._id, user: req.user._id },
-      {
-        $set: {
-          lastContributedDate: todayKey,
-          contributionsCount: (Number(plan.contributionsCount) || 0) + 1,
-          nextContributionDate: nextValidDate,
-          status: goalCompleted || !nextValidDate ? 'completed' : 'active',
-        },
-      },
-      { new: true }
+        const goal = await SavingsGoal.findOne(
+          { _id: plan.goal, user: req.user._id },
+          null,
+          findOpts
+        );
+        if (!goal) {
+          throw new HttpAbortError(404, 'Linked savings goal not found.');
+        }
+
+        const remainingNeeded = roundCurrency(
+          Math.max(0, Number(goal.targetAmount) - Number(goal.savedAmount || 0))
+        );
+        if (remainingNeeded <= 0) {
+          throw new HttpAbortError(
+            400,
+            'This savings goal has already reached 100% of its target.'
+          );
+        }
+
+        const requestedValue =
+          req.body?.amount !== undefined
+            ? parsePositiveAmount(req.body.amount, 'Contribution amount').value
+            : Number(plan.contributionAmount);
+
+        const appliedAmount = roundCurrency(
+          Math.min(requestedValue, remainingNeeded)
+        );
+        const newSavedAmount = roundCurrency(
+          Number(goal.savedAmount || 0) + appliedAmount
+        );
+        const goalCompleted = newSavedAmount >= Number(goal.targetAmount);
+        const nextDate = goalCompleted
+          ? null
+          : getNextOccurrenceAfter(
+              plan.startDate,
+              plan.frequency,
+              plan.nextContributionDate || todayKey
+            );
+        const nextValidDate =
+          nextDate && (!plan.endDate || nextDate <= plan.endDate)
+            ? nextDate
+            : null;
+        const originalContributionsCount = Number(plan.contributionsCount) || 0;
+
+        // 1. Update SavingsGoal with optimistic savedAmount guard
+        const updatedGoal = await SavingsGoal.findOneAndUpdate(
+          {
+            _id: goal._id,
+            user: req.user._id,
+            savedAmount: goal.savedAmount,
+          },
+          { $set: { savedAmount: newSavedAmount } },
+          goalUpdateOpts
+        );
+        if (!updatedGoal) {
+          throw new HttpAbortError(
+            409,
+            'Savings goal balance changed concurrently. Please retry the contribution.'
+          );
+        }
+
+        let createdTransaction = null;
+        try {
+          // 2. Create saving Transaction inside the same session
+          if (recordTransaction) {
+            const txPayload = {
+              user: req.user._id,
+              name: `${goal.name} Savings Contribution`,
+              amount: appliedAmount,
+              category: goal.category || 'Savings',
+              type: 'saving',
+              date: dateKeyToTransactionDate(todayKey),
+              description: `Recorded from savings plan "${plan.name}"`,
+              savingsPlan: plan._id,
+              ...(contributionKey ? { savingsContributionKey: contributionKey } : {}),
+            };
+            createdTransaction = session
+              ? (await Transaction.create([txPayload], { session }))[0]
+              : await Transaction.create(txPayload);
+          }
+
+          // 3. Advance SavingsPlan with optimistic status + contributionsCount guard
+          const updatedPlan = await SavingsPlan.findOneAndUpdate(
+            {
+              _id: plan._id,
+              user: req.user._id,
+              status: 'active',
+              contributionsCount: originalContributionsCount,
+            },
+            {
+              $set: {
+                lastContributedDate: todayKey,
+                contributionsCount: originalContributionsCount + 1,
+                nextContributionDate: nextValidDate,
+                status: goalCompleted || !nextValidDate ? 'completed' : 'active',
+              },
+            },
+            updateOpts
+          );
+
+          if (!updatedPlan) {
+            throw new HttpAbortError(
+              409,
+              'Savings plan state changed concurrently. Please retry the contribution.'
+            );
+          }
+
+          return {
+            appliedAmount,
+            goalCompleted,
+            updatedGoal,
+            createdTransaction,
+            updatedPlan,
+          };
+        } catch (stepError) {
+          // Inside replica-set session, abort rolls back all 3 writes automatically.
+          // In explicit standalone fallback mode, run compensating rollback.
+          if (!session) {
+            try {
+              const rolledBackGoal = await SavingsGoal.findOneAndUpdate(
+                {
+                  _id: goal._id,
+                  user: req.user._id,
+                  savedAmount: newSavedAmount,
+                },
+                { $set: { savedAmount: goal.savedAmount } },
+                { new: true }
+              );
+              if (!rolledBackGoal) {
+                console.warn(
+                  'SAVINGS PLAN ROLLBACK RECONCILIATION WARNING:',
+                  sanitizeLogMessage(
+                    `Savings goal ${goal._id} balance changed concurrently before rollback; original balance was not overwritten.`
+                  )
+                );
+              }
+              if (
+                createdTransaction?._id &&
+                typeof Transaction.findOneAndDelete === 'function'
+              ) {
+                await Transaction.findOneAndDelete({
+                  _id: createdTransaction._id,
+                  user: req.user._id,
+                });
+              }
+            } catch (rollbackError) {
+              console.error(
+                'SAVINGS PLAN CONTRIBUTION ROLLBACK ERROR:',
+                sanitizeLogMessage(rollbackError)
+              );
+            }
+          }
+          throw stepError;
+        }
+      }
     );
 
     try {
       await syncGoalMilestonesForUser(req.user._id);
     } catch (syncError) {
-      console.error('GOAL MILESTONE SYNC ERROR:', syncError.message);
+      console.error('GOAL MILESTONE SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
     return res.status(200).json({
       success: true,
-      message: goalCompleted
-        ? `Contribution of Rs. ${appliedAmount.toLocaleString('en-US')} recorded—congratulations on reaching your goal!`
-        : `Contribution of Rs. ${appliedAmount.toLocaleString('en-US')} recorded.`,
-      appliedAmount,
-      goal: updatedGoal,
-      transaction: createdTransaction,
-      data: updatedPlan,
+      message: result.goalCompleted
+        ? `Contribution of Rs. ${result.appliedAmount.toLocaleString('en-US')} recorded—congratulations on reaching your goal!`
+        : `Contribution of Rs. ${result.appliedAmount.toLocaleString('en-US')} recorded.`,
+      appliedAmount: result.appliedAmount,
+      goal: result.updatedGoal,
+      transaction: result.createdTransaction,
+      data: result.updatedPlan,
+      meta: { atomic, executionMode },
     });
   } catch (error) {
-    console.error('RECORD SAVINGS PLAN CONTRIBUTION ERROR:', error.message);
+    if (error instanceof HttpAbortError) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+        ...error.extra,
+      });
+    }
+    if (error instanceof TransactionNotSupportedError) {
+      console.error(
+        'SAVINGS PLAN CONTRIBUTION TRANSACTION POLICY ERROR:',
+        sanitizeLogMessage(error)
+      );
+      return res.status(503).json({
+        success: false,
+        message:
+          'Transactional storage is currently unavailable. Contribution was not applied.',
+      });
+    }
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        duplicate: true,
+        message: 'This savings plan contribution has already been recorded.',
+      });
+    }
+    console.error('RECORD SAVINGS PLAN CONTRIBUTION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -699,7 +875,7 @@ export const deleteSavingsPlan = async (req, res) => {
       message: 'Savings plan deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE SAVINGS PLAN ERROR:', error.message);
+    console.error('DELETE SAVINGS PLAN ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

@@ -1,12 +1,9 @@
 import mongoose from 'mongoose';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 
 let listenersRegistered = false;
 
-export const sanitizeMongoMessage = (message) =>
-  String(message || 'Unknown error').replace(
-    /(mongodb(?:\+srv)?:\/\/)[^\s@]+@/gi,
-    '$1[REDACTED]@'
-  );
+export const sanitizeMongoMessage = (message) => sanitizeLogMessage(message);
 
 const registerConnectionListeners = () => {
   if (listenersRegistered) return;

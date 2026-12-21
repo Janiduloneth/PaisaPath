@@ -12,6 +12,9 @@ import {
   buildPersonalizedRecommendations,
 } from '../services/aiAssistantService.js';
 import { isPlainObject, parseRequiredString } from '../utils/validation.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
+
+const REC_ID_PATTERN = /^[A-Za-z0-9._:-]+$/;
 
 const fetchUserFinancialContext = async (userId) => {
   const [
@@ -85,7 +88,7 @@ export const queryAiAssistant = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('AI QUERY ERROR:', error.message);
+    console.error('AI QUERY ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -124,7 +127,7 @@ export const getAiInsights = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('AI INSIGHTS ERROR:', error.message);
+    console.error('AI INSIGHTS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -147,6 +150,14 @@ export const dismissAiRecommendation = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: parsedRecId.error,
+      });
+    }
+
+    if (!REC_ID_PATTERN.test(parsedRecId.value)) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Recommendation ID may only contain letters, numbers, dots, underscores, colons, and hyphens.',
       });
     }
 
@@ -186,7 +197,7 @@ export const dismissAiRecommendation = async (req, res) => {
       dismissedCount: updatedSet.length,
     });
   } catch (error) {
-    console.error('DISMISS RECOMMENDATION ERROR:', error.message);
+    console.error('DISMISS RECOMMENDATION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

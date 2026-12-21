@@ -5,6 +5,7 @@ import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
 import { syncGoalMilestonesForUser } from '../services/goalMilestoneService.js';
 import { syncFinancialRemindersForUser } from '../services/financialReminderService.js';
 import { isPlainObject, isValidObjectId } from '../utils/validation.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 
 const NOTIFICATION_FILTERS = Object.freeze(['all', 'unread']);
 
@@ -81,7 +82,7 @@ export const getNotifications = async (req, res) => {
       ...result,
     });
   } catch (error) {
-    console.error('GET NOTIFICATIONS ERROR:', error.message);
+    console.error('GET NOTIFICATIONS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -107,7 +108,7 @@ export const refreshNotifications = async (req, res) => {
       ...result,
     });
   } catch (error) {
-    console.error('REFRESH NOTIFICATIONS ERROR:', error.message);
+    console.error('REFRESH NOTIFICATIONS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -181,7 +182,7 @@ export const markNotificationRead = async (req, res) => {
       data: updated,
     });
   } catch (error) {
-    console.error('MARK NOTIFICATION READ ERROR:', error.message);
+    console.error('MARK NOTIFICATION READ ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -213,7 +214,7 @@ export const markAllNotificationsRead = async (req, res) => {
       unreadCount: 0,
     });
   } catch (error) {
-    console.error('MARK ALL NOTIFICATIONS READ ERROR:', error.message);
+    console.error('MARK ALL NOTIFICATIONS READ ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -262,7 +263,7 @@ export const dismissNotification = async (req, res) => {
       message: 'Notification dismissed successfully',
     });
   } catch (error) {
-    console.error('DISMISS NOTIFICATION ERROR:', error.message);
+    console.error('DISMISS NOTIFICATION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -295,7 +296,7 @@ export const dismissAllNotifications = async (req, res) => {
       message: 'All notifications dismissed.',
     });
   } catch (error) {
-    console.error('DISMISS ALL NOTIFICATIONS ERROR:', error.message);
+    console.error('DISMISS ALL NOTIFICATIONS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

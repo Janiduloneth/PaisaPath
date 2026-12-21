@@ -38,29 +38,93 @@ export const getCurrentUser = () => {
 // COMMON API REQUEST
 // ======================================
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+
 const apiRequest = async (endpoint, options = {}) => {
   const token = getToken();
+  const {
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    signal: externalSignal,
+    ...fetchOptions
+  } = options;
 
   const headers = {
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    ...options.headers,
+    ...(fetchOptions.body ? { 'Content-Type': 'application/json' } : {}),
+    ...fetchOptions.headers,
   };
 
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
+  const controller = new AbortController();
+  let timedOut = false;
+  const timerId =
+    Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
   let response;
 
   try {
     response = await fetch(`${API_URL}${endpoint}`, {
-      ...options,
+      ...fetchOptions,
       headers,
+      signal: controller.signal,
     });
-  } catch {
+  } catch (err) {
+    if (timedOut) {
+      throw new Error('The request timed out. Please try again.', { cause: err });
+    }
+    if (err?.name === 'AbortError') {
+      throw new Error('The request was cancelled.', { cause: err });
+    }
     throw new Error(
-      'Unable to connect to the server. Please check your connection.'
+      'Unable to connect to the server. Please check your connection.',
+      { cause: err }
     );
+  } finally {
+    if (timerId !== null) clearTimeout(timerId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  // Handle HTTP 401 carefully before normal response parsing:
+  // - Preserve the active JWT for structured validation errors like INVALID_CURRENT_PASSWORD
+  // - Revoke local session state on genuine expired/revoked tokens AND non-JSON gateway 401s
+  if (response.status === 401 && token) {
+    let errorData = null;
+    try {
+      errorData = await response.json();
+    } catch {
+      // Non-JSON 401 response (e.g. gateway/proxy HTML) still triggers session revocation below
+    }
+
+    if (errorData?.code === 'INVALID_CURRENT_PASSWORD') {
+      throw new Error(errorData.message || 'Current password is incorrect.');
+    }
+
+    logout();
+    window.dispatchEvent(new Event('paisaPath:unauthorized'));
+
+    throw new Error('Your session has expired. Please log in again.');
+  }
+
+  if (response.status === 204) {
+    return { success: true };
   }
 
   let data;
@@ -69,13 +133,6 @@ const apiRequest = async (endpoint, options = {}) => {
     data = await response.json();
   } catch {
     throw new Error('The server returned an invalid response.');
-  }
-
-  if (response.status === 401 && token) {
-    logout();
-    window.dispatchEvent(new Event('paisaPath:unauthorized'));
-
-    throw new Error('Your session has expired. Please log in again.');
   }
 
   if (!response.ok || data.success === false) {
@@ -155,8 +212,10 @@ export const logoutAllDevices = async () => {
 // ======================================
 
 export const checkServer = async () => {
+  const controller = new AbortController();
+  const timerId = setTimeout(() => controller.abort(), 8_000);
   try {
-    const response = await fetch(`${API_URL}/`);
+    const response = await fetch(`${API_URL}/`, { signal: controller.signal });
 
     if (!response.ok) {
       throw new Error('Server connection failed.');
@@ -166,6 +225,8 @@ export const checkServer = async () => {
   } catch (error) {
     console.error('API Connection Error:', error);
     return null;
+  } finally {
+    clearTimeout(timerId);
   }
 };
 
@@ -233,14 +294,14 @@ export const addSavingsGoal = async (goal) => {
 
 // Get Single Savings Goal
 export const getSavingsGoalById = async (id) => {
-  const data = await apiRequest(`/api/savings-goals/${id}`);
+  const data = await apiRequest(`/api/savings-goals/${encodeURIComponent(id)}`);
 
   return data.data || data.goal;
 };
 
 // Update Savings Goal
 export const updateSavingsGoal = async (id, goal) => {
-  const data = await apiRequest(`/api/savings-goals/${id}`, {
+  const data = await apiRequest(`/api/savings-goals/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: JSON.stringify(goal),
   });
@@ -248,9 +309,22 @@ export const updateSavingsGoal = async (id, goal) => {
   return data.data || data.goal;
 };
 
+// Atomic Add Money Deposit to Savings Goal
+export const addMoneyToSavingsGoal = async (id, amount) => {
+  const data = await apiRequest(
+    `/api/savings-goals/${encodeURIComponent(id)}/add-money`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ amount }),
+    }
+  );
+
+  return data.data || data.goal;
+};
+
 // Delete Savings Goal
 export const deleteSavingsGoal = async (id) => {
-  return await apiRequest(`/api/savings-goals/${id}`, {
+  return await apiRequest(`/api/savings-goals/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
 };

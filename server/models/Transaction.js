@@ -68,6 +68,29 @@ const transactionSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Optional links for idempotent debt payment & savings plan contribution recording
+    debtAccount: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'DebtAccount',
+      default: null,
+    },
+
+    debtPaymentKey: {
+      type: String,
+      default: null,
+    },
+
+    savingsPlan: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'SavingsPlan',
+      default: null,
+    },
+
+    savingsContributionKey: {
+      type: String,
+      default: null,
+    },
+
     // Optional Phase 7 multi-account & multi-currency metadata (backward-compatible)
     account: {
       type: mongoose.Schema.Types.ObjectId,
@@ -126,6 +149,30 @@ transactionSchema.index(
     partialFilterExpression: {
       billSubscription: { $type: 'objectId' },
       billPaymentKey: { $type: 'string', $gt: '' },
+    },
+  }
+);
+
+// Prevent duplicate expense transactions for the same debt payment idempotency key
+transactionSchema.index(
+  { user: 1, debtAccount: 1, debtPaymentKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      debtAccount: { $type: 'objectId' },
+      debtPaymentKey: { $type: 'string', $gt: '' },
+    },
+  }
+);
+
+// Prevent duplicate saving transactions for the same savings plan contribution idempotency key
+transactionSchema.index(
+  { user: 1, savingsPlan: 1, savingsContributionKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      savingsPlan: { $type: 'objectId' },
+      savingsContributionKey: { $type: 'string', $gt: '' },
     },
   }
 );

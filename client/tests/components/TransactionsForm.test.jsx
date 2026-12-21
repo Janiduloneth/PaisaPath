@@ -15,6 +15,7 @@ vi.mock('../../src/api/api', () => ({
   getSavingsGoals: vi.fn(),
   addSavingsGoal: vi.fn(),
   updateSavingsGoal: vi.fn(),
+  addMoneyToSavingsGoal: vi.fn(),
   deleteSavingsGoal: vi.fn(),
   getBudgets: vi.fn(),
   getNotifications: vi.fn(),
@@ -149,5 +150,33 @@ describe('Transactions Form & Workflow inside App', () => {
       expect(api.deleteTransaction).toHaveBeenCalledWith('tx-100')
       expect(screen.queryByText('Office Lunch')).not.toBeInTheDocument()
     })
+  })
+
+  it('keeps the user signed in and shows an error toast when Sign Out All Devices fails', async () => {
+    const user = userEvent.setup()
+    api.logoutAllDevices.mockRejectedValueOnce(
+      new Error('Unable to reach server to revoke sessions.')
+    )
+
+    render(<App />)
+
+    const profileBtn = await screen.findByRole('button', { name: /open profile menu/i })
+    await user.click(profileBtn)
+
+    const signOutAllBtn = await screen.findByRole('menuitem', {
+      name: /sign out all devices/i,
+    })
+    await user.click(signOutAllBtn)
+
+    await waitFor(() => {
+      expect(api.logoutAllDevices).toHaveBeenCalledTimes(1)
+      expect(
+        screen.getByText('Unable to reach server to revoke sessions.')
+      ).toBeInTheDocument()
+    })
+
+    // User remains signed in (sidebar navigation is still rendered, profile menu closed)
+    expect(screen.getByRole('button', { name: /transactions/i })).toBeInTheDocument()
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 })

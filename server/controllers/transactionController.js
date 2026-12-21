@@ -2,6 +2,7 @@
 import Transaction from '../models/Transaction.js';
 import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
 import { processDueRecurringTransactions } from '../services/recurringTransactionService.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -100,7 +101,7 @@ export const createTransaction = async (req, res) => {
       try {
         await syncBudgetAlertsForUser(req.user._id);
       } catch (syncError) {
-        console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+        console.error('BUDGET ALERT SYNC ERROR:', sanitizeLogMessage(syncError));
       }
     }
 
@@ -110,7 +111,7 @@ export const createTransaction = async (req, res) => {
       data: transaction,
     });
   } catch (error) {
-    console.error('CREATE TRANSACTION ERROR:', error.message);
+    console.error('CREATE TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     if (error?.name === 'ValidationError' || error?.name === 'CastError') {
       return res.status(400).json({
@@ -158,7 +159,7 @@ export const getTransactions = async (req, res) => {
     try {
       await processDueRecurringTransactions(req.user._id);
     } catch (recurringError) {
-      console.error('RECURRING SYNC ERROR:', recurringError.message);
+      console.error('RECURRING SYNC ERROR:', sanitizeLogMessage(recurringError));
     }
 
     const filter = { user: req.user._id };
@@ -220,7 +221,7 @@ export const getTransactions = async (req, res) => {
       data: list,
     });
   } catch (error) {
-    console.error('GET TRANSACTIONS ERROR:', error.message);
+    console.error('GET TRANSACTIONS ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -256,7 +257,7 @@ export const getTransactionById = async (req, res) => {
       data: transaction,
     });
   } catch (error) {
-    console.error('GET SINGLE TRANSACTION ERROR:', error.message);
+    console.error('GET SINGLE TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -392,7 +393,7 @@ export const updateTransaction = async (req, res) => {
     try {
       await syncBudgetAlertsForUser(req.user._id);
     } catch (syncError) {
-      console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+      console.error('BUDGET ALERT SYNC ERROR:', sanitizeLogMessage(syncError));
     }
 
     return res.status(200).json({
@@ -401,7 +402,7 @@ export const updateTransaction = async (req, res) => {
       data: transaction,
     });
   } catch (error) {
-    console.error('UPDATE TRANSACTION ERROR:', error.message);
+    console.error('UPDATE TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     if (error?.name === 'ValidationError' || error?.name === 'CastError') {
       return res.status(400).json({
@@ -443,7 +444,7 @@ export const deleteTransaction = async (req, res) => {
       try {
         await syncBudgetAlertsForUser(req.user._id);
       } catch (syncError) {
-        console.error('BUDGET ALERT SYNC ERROR:', syncError.message);
+        console.error('BUDGET ALERT SYNC ERROR:', sanitizeLogMessage(syncError));
       }
     }
 
@@ -452,7 +453,7 @@ export const deleteTransaction = async (req, res) => {
       message: 'Transaction deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE TRANSACTION ERROR:', error.message);
+    console.error('DELETE TRANSACTION ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

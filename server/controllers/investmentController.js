@@ -5,6 +5,7 @@ import {
   roundForCurrency,
 } from '../utils/currencyUtils.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 import {
   isPlainObject,
   isValidObjectId,
@@ -165,7 +166,7 @@ export const createHolding = async (req, res) => {
       data: enrichHolding(created),
     });
   } catch (error) {
-    console.error('CREATE HOLDING ERROR:', error.message);
+    console.error('CREATE HOLDING ERROR:', sanitizeLogMessage(error));
     return res.status(500).json({
       success: false,
       message: 'Failed to create investment holding.',
@@ -229,7 +230,7 @@ export const getPortfolio = async (req, res) => {
       data: holdings,
     });
   } catch (error) {
-    console.error('GET PORTFOLIO ERROR:', error.message);
+    console.error('GET PORTFOLIO ERROR:', sanitizeLogMessage(error));
     return res.status(500).json({
       success: false,
       message: 'Failed to retrieve investment portfolio.',
@@ -350,7 +351,7 @@ export const updateHolding = async (req, res) => {
       data: enrichHolding(updated),
     });
   } catch (error) {
-    console.error('UPDATE HOLDING ERROR:', error.message);
+    console.error('UPDATE HOLDING ERROR:', sanitizeLogMessage(error));
     return res.status(500).json({
       success: false,
       message: 'Failed to update investment holding.',
@@ -378,7 +379,7 @@ export const deleteHolding = async (req, res) => {
       message: 'Investment holding deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE HOLDING ERROR:', error.message);
+    console.error('DELETE HOLDING ERROR:', sanitizeLogMessage(error));
     return res.status(500).json({
       success: false,
       message: 'Failed to delete investment holding.',

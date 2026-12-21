@@ -7,7 +7,10 @@ import app from '../app.js';
 import User from '../models/User.js';
 import Transaction from '../models/Transaction.js';
 import {
+  loginEmailRateLimiter,
   loginRateLimiter,
+  logoutAllRateLimiter,
+  passwordChangeRateLimiter,
   registerRateLimiter,
 } from '../middleware/rateLimitMiddleware.js';
 import { invokeApp, stubProperties } from './helpers/httpTestHelper.js';
@@ -24,6 +27,9 @@ describe('Authentication & JWT Protected Route Access', () => {
     prevJwtSecret = process.env.JWT_SECRET;
     process.env.JWT_SECRET = TEST_JWT_SECRET;
     loginRateLimiter.reset();
+    loginEmailRateLimiter.reset();
+    logoutAllRateLimiter.reset();
+    passwordChangeRateLimiter.reset();
     registerRateLimiter.reset();
 
     users = [];
@@ -69,6 +75,11 @@ describe('Authentication & JWT Protected Route Access', () => {
         if (update?.$set) {
           users[idx] = { ...users[idx], ...update.$set };
         }
+        if (update?.$inc) {
+          for (const [k, delta] of Object.entries(update.$inc)) {
+            users[idx][k] = (Number(users[idx][k]) || 0) + Number(delta);
+          }
+        }
         return users[idx];
       },
     });
@@ -84,6 +95,9 @@ describe('Authentication & JWT Protected Route Access', () => {
     restoreUser();
     restoreTx();
     loginRateLimiter.reset();
+    loginEmailRateLimiter.reset();
+    logoutAllRateLimiter.reset();
+    passwordChangeRateLimiter.reset();
     registerRateLimiter.reset();
     if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = prevJwtSecret;

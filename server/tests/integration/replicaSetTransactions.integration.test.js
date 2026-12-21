@@ -710,6 +710,251 @@ describe('Phase 2A/2C/2D Real MongoDB Replica-Set ACID Transactions & Financial 
     assert.equal(aiRes.body.data.supportingMetrics.periodExpenses, expectedExpenses);
     assert.equal(aiRes.body.data.supportingMetrics.availableBalance, expectedAvailable);
   });
+
+  it('enforces ACID transactions, rollbacks, and concurrency safety on debt payments, savings plan contributions, and atomic goal add-money', { timeout: 25_000 }, async () => {
+    const loginA = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'tx.alice@example.com', password: 'Password123' },
+    });
+    assert.equal(loginA.status, 200);
+    const tokenA = loginA.body.token;
+    const todayKey = getColomboTodayKey();
+
+    // 1. Debt payment: ACID rollback + 4-way concurrent duplicate Idempotency-Key race
+    const debt = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/debts',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: {
+          name: 'ACID Test Loan',
+          debtType: 'personal_loan',
+          principalBalance: 20000,
+          interestRate: 10,
+          minimumPayment: 2000,
+          dueDayOfMonth: 15,
+        },
+      })
+    ).body.data;
+
+    const restoreFailDebtTx = stubProperties(Transaction, {
+      async create() {
+        throw new Error('Simulated debt tx failure inside replica-set session');
+      },
+    });
+    try {
+      const failPay = await invokeApp(app, {
+        method: 'PATCH',
+        url: `/api/debts/${debt._id}/payment`,
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: { amount: 5000 },
+      });
+      assert.equal(failPay.status, 500);
+    } finally {
+      restoreFailDebtTx();
+    }
+    assert.equal((await DebtAccount.findById(debt._id)).principalBalance, 20000);
+
+    const debtRace = await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        invokeApp(app, {
+          method: 'PATCH',
+          url: `/api/debts/${debt._id}/payment`,
+          headers: {
+            Authorization: `Bearer ${tokenA}`,
+            'Idempotency-Key': 'rs-debt-race-001',
+          },
+          body: { amount: 5000 },
+        })
+      )
+    );
+    assert.equal(debtRace.filter((r) => r.status === 200).length, 1);
+    assert.equal(debtRace.filter((r) => r.status === 409).length, 3);
+    assert.equal((await DebtAccount.findById(debt._id)).principalBalance, 15000);
+    assert.equal((await Transaction.find({ debtAccount: debt._id })).length, 1);
+
+    // 2. Savings Goal atomic add-money: 4 concurrent deposits of Rs. 1,000 -> zero lost deposits!
+    const goal = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/savings-goals',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: { name: 'ACID Goal', targetAmount: 10000, savedAmount: 0 },
+      })
+    ).body.goal;
+
+    const depositResults = await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        invokeApp(app, {
+          method: 'POST',
+          url: `/api/savings-goals/${goal._id}/add-money`,
+          headers: { Authorization: `Bearer ${tokenA}` },
+          body: { amount: 1000 },
+        })
+      )
+    );
+    for (const r of depositResults) {
+      assert.equal(r.status, 200);
+      assert.equal(r.body.meta.atomic, true);
+    }
+    assert.equal((await SavingsGoal.findById(goal._id)).savedAmount, 4000);
+
+    // Overflow deposit rejected cleanly
+    const overflowRes = await invokeApp(app, {
+      method: 'POST',
+      url: `/api/savings-goals/${goal._id}/add-money`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+      body: { amount: 6500 },
+    });
+    assert.equal(overflowRes.status, 400);
+    assert.equal((await SavingsGoal.findById(goal._id)).savedAmount, 4000);
+
+    // 3. Savings Plan 3-collection ACID contribution: real rollback + 4-way concurrent Idempotency-Key race
+    const plan = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/savings-plans',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: {
+          goalId: goal._id,
+          name: 'ACID Plan',
+          contributionAmount: 1500,
+          frequency: 'monthly',
+          startDate: todayKey,
+        },
+      })
+    ).body.data;
+
+    // 3a. Real ACID rollback: force step-3 SavingsPlan.findOneAndUpdate failure AFTER goal update + tx insert
+    const restoreFailPlanStep3 = stubProperties(SavingsPlan, {
+      async findOneAndUpdate() {
+        throw new Error('Simulated step-3 plan progression failure inside replica-set session');
+      },
+    });
+    try {
+      const failPlanRes = await invokeApp(app, {
+        method: 'POST',
+        url: `/api/savings-plans/${plan._id}/record-contribution`,
+        headers: {
+          Authorization: `Bearer ${tokenA}`,
+          'Idempotency-Key': 'rs-plan-rollback-001',
+        },
+        body: { amount: 1500 },
+      });
+      assert.equal(failPlanRes.status, 500);
+    } finally {
+      restoreFailPlanStep3();
+    }
+    assert.equal((await SavingsGoal.findById(goal._id)).savedAmount, 4000);
+    assert.equal((await SavingsPlan.findById(plan._id)).contributionsCount, 0);
+    assert.equal((await Transaction.find({ savingsPlan: plan._id })).length, 0);
+
+    // 3b. 4-way concurrent Idempotency-Key race -> exactly 1 succeeds!
+    const planRace = await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        invokeApp(app, {
+          method: 'POST',
+          url: `/api/savings-plans/${plan._id}/record-contribution`,
+          headers: {
+            Authorization: `Bearer ${tokenA}`,
+            'Idempotency-Key': 'rs-plan-race-001',
+          },
+          body: { amount: 1500 },
+        })
+      )
+    );
+    assert.equal(planRace.filter((r) => r.status === 200).length, 1);
+    assert.equal(planRace.filter((r) => r.status === 409).length, 3);
+    assert.equal((await SavingsGoal.findById(goal._id)).savedAmount, 5500);
+    assert.equal((await SavingsPlan.findById(plan._id)).contributionsCount, 1);
+    assert.equal((await Transaction.find({ savingsPlan: plan._id })).length, 1);
+
+    // 4. Transactional deleteAccount: blocks deletion when transfer history exists (409) and
+    // atomically deletes + unlinks transactions when no transfer history exists (200)
+    const accWithTransfers = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: { name: 'Transfer Protected Bank', accountType: 'bank', currency: 'LKR', balance: 8000 },
+      })
+    ).body.data;
+    const accTarget = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: { name: 'Transfer Target Wallet', accountType: 'wallet', currency: 'LKR', balance: 2000 },
+      })
+    ).body.data;
+    const accDisposable = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: { name: 'Disposable Cash', accountType: 'cash', currency: 'LKR', balance: 1500 },
+      })
+    ).body.data;
+
+    const txfrForDelete = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/accounts/transfer',
+      headers: { Authorization: `Bearer ${tokenA}` },
+      body: { fromAccountId: accWithTransfers._id, toAccountId: accTarget._id, amount: 500 },
+    });
+    assert.equal(txfrForDelete.status, 201);
+
+    const blockedDelete = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/accounts/${accWithTransfers._id}`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.equal(blockedDelete.status, 409);
+    assert.ok(await Account.findById(accWithTransfers._id));
+
+    const linkedTx = await Transaction.create({
+      user: loginA.body.user.id,
+      name: 'Cash Snack',
+      amount: 250,
+      category: 'Food',
+      type: 'expense',
+      date: new Date(`${todayKey}T06:00:00.000Z`),
+      account: accDisposable._id,
+    });
+    assert.equal(String(linkedTx.account), String(accDisposable._id));
+
+    // Verify transactional rollback if Transaction.updateMany fails inside deleteAccount session
+    const restoreFailUnlink = stubProperties(Transaction, {
+      async updateMany() {
+        throw new Error('Simulated unlink failure inside deleteAccount replica-set session');
+      },
+    });
+    try {
+      const failDelete = await invokeApp(app, {
+        method: 'DELETE',
+        url: `/api/accounts/${accDisposable._id}`,
+        headers: { Authorization: `Bearer ${tokenA}` },
+      });
+      assert.equal(failDelete.status, 500);
+    } finally {
+      restoreFailUnlink();
+    }
+    assert.ok(await Account.findById(accDisposable._id));
+    assert.equal(
+      String((await Transaction.findById(linkedTx._id)).account),
+      String(accDisposable._id)
+    );
+
+    const okDelete = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/accounts/${accDisposable._id}`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.equal(okDelete.status, 200);
+    assert.equal(await Account.findById(accDisposable._id), null);
+    assert.equal((await Transaction.findById(linkedTx._id)).account, null);
+  });
 });
 
 describe('Phase 2A Standalone MongoDB Compatibility Policy (Isolated Standalone mongod)', () => {
@@ -787,7 +1032,44 @@ describe('Phase 2A Standalone MongoDB Compatibility Policy (Isolated Standalone 
       })
     ).body.data;
 
-    // 1. In production mode without explicit opt-in -> MUST refuse non-atomic standalone transfer (503)
+    // 1. In production mode without explicit opt-in -> MUST refuse non-atomic standalone writes (503)
+    const standaloneDebt = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/debts',
+        headers: { Authorization: `Bearer ${token}` },
+        body: {
+          name: 'Standalone Loan',
+          debtType: 'personal_loan',
+          principalBalance: 10000,
+          interestRate: 10,
+          minimumPayment: 1000,
+        },
+      })
+    ).body.data;
+    const standaloneGoal = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/savings-goals',
+        headers: { Authorization: `Bearer ${token}` },
+        body: { name: 'Standalone Goal', targetAmount: 10000, savedAmount: 1000 },
+      })
+    ).body.goal;
+    const standalonePlan = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/savings-plans',
+        headers: { Authorization: `Bearer ${token}` },
+        body: {
+          goalId: standaloneGoal._id,
+          name: 'Standalone Plan',
+          contributionAmount: 1000,
+          frequency: 'monthly',
+          startDate: getColomboTodayKey(),
+        },
+      })
+    ).body.data;
+
     process.env.NODE_ENV = 'production';
     const prodRefused = await invokeApp(app, {
       method: 'POST',
@@ -798,6 +1080,42 @@ describe('Phase 2A Standalone MongoDB Compatibility Policy (Isolated Standalone 
     assert.equal(prodRefused.status, 503);
     assert.equal((await Account.findById(acc1._id)).balance, 20000);
     assert.equal((await Account.findById(acc2._id)).balance, 5000);
+
+    const prodDebtRefused = await invokeApp(app, {
+      method: 'PATCH',
+      url: `/api/debts/${standaloneDebt._id}/payment`,
+      headers: { Authorization: `Bearer ${token}` },
+      body: { amount: 1000 },
+    });
+    assert.equal(prodDebtRefused.status, 503);
+    assert.equal((await DebtAccount.findById(standaloneDebt._id)).principalBalance, 10000);
+
+    const prodGoalAddRefused = await invokeApp(app, {
+      method: 'POST',
+      url: `/api/savings-goals/${standaloneGoal._id}/add-money`,
+      headers: { Authorization: `Bearer ${token}` },
+      body: { amount: 500 },
+    });
+    assert.equal(prodGoalAddRefused.status, 503);
+    assert.equal((await SavingsGoal.findById(standaloneGoal._id)).savedAmount, 1000);
+
+    const prodPlanRefused = await invokeApp(app, {
+      method: 'POST',
+      url: `/api/savings-plans/${standalonePlan._id}/record-contribution`,
+      headers: { Authorization: `Bearer ${token}` },
+      body: { amount: 1000 },
+    });
+    assert.equal(prodPlanRefused.status, 503);
+    assert.equal((await SavingsGoal.findById(standaloneGoal._id)).savedAmount, 1000);
+    assert.equal((await SavingsPlan.findById(standalonePlan._id)).contributionsCount, 0);
+
+    const prodDeleteAccRefused = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/accounts/${acc2._id}`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(prodDeleteAccRefused.status, 503);
+    assert.ok(await Account.findById(acc2._id));
 
     // 2. In non-production mode -> runs explicit standalone_fallback (atomic: false)
     process.env.NODE_ENV = 'test';

@@ -2,6 +2,7 @@
 import User from '../models/User.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 import {
   isPlainObject,
   parseEmail,
@@ -9,12 +10,15 @@ import {
   parseRequiredString,
 } from '../utils/validation.js';
 
+export const JWT_ISSUER = 'paisapath-api';
+export const JWT_AUDIENCE = 'paisapath-client';
+
 // Pre-computed dummy bcrypt hash (cost 12) for constant-time login mitigation
 // when an email does not exist, preventing user-enumeration timing side-channels.
 const DUMMY_PASSWORD_HASH =
   '$2b$12$C6UzMDM.H6dfI/f/IKcEeO9mX8P2hL7Q4W9eV1K3sN5tB2rJ6aY0e';
 
-// Generate JWT Token with tokenVersion for server-side session revocation
+// Generate JWT Token with tokenVersion, issuer, and audience claims
 const generateToken = (id, tokenVersion = 0) => {
   if (!process.env.JWT_SECRET) {
     throw new Error('JWT_SECRET is not configured.');
@@ -23,7 +27,12 @@ const generateToken = (id, tokenVersion = 0) => {
   return jwt.sign(
     { id: String(id), tv: Number(tokenVersion) || 0 },
     process.env.JWT_SECRET,
-    { algorithm: 'HS256', expiresIn: '7d' }
+    {
+      algorithm: 'HS256',
+      expiresIn: '7d',
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
+    }
   );
 };
 
@@ -117,7 +126,7 @@ export const registerUser = async (req, res) => {
       });
     }
 
-    console.error('Registration error:', error.message);
+    console.error('Registration error:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -198,7 +207,7 @@ export const loginUser = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('Login error:', error.message);
+    console.error('Login error:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -259,37 +268,48 @@ export const changePassword = async (req, res) => {
     if (!matchesCurrent) {
       return res.status(401).json({
         success: false,
+        code: 'INVALID_CURRENT_PASSWORD',
         message: 'Current password is incorrect.',
       });
     }
 
     const hashedPassword = await bcrypt.hash(parsedNew.value, 12);
-    const nextTokenVersion = (Number(user.tokenVersion) || 0) + 1;
 
-    await User.findByIdAndUpdate(
+    const updatedUser = await User.findByIdAndUpdate(
       user._id,
       {
         $set: {
           password: hashedPassword,
-          tokenVersion: nextTokenVersion,
           passwordChangedAt: new Date(),
+        },
+        $inc: {
+          tokenVersion: 1,
         },
       },
       { new: true, runValidators: true }
     );
 
+    if (!updatedUser) {
+      return res.status(401).json({
+        success: false,
+        message: 'User not found. Please login again.',
+      });
+    }
+
+    const activeTokenVersion = Number(updatedUser.tokenVersion) || 0;
+
     return res.status(200).json({
       success: true,
       message: 'Password updated successfully. All other sessions have been signed out.',
-      token: generateToken(user._id, nextTokenVersion),
+      token: generateToken(updatedUser._id, activeTokenVersion),
       user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
+        id: updatedUser._id,
+        name: updatedUser.name,
+        email: updatedUser.email,
       },
     });
   } catch (error) {
-    console.error('Change password error:', error.message);
+    console.error('Change password error:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,
@@ -298,14 +318,12 @@ export const changePassword = async (req, res) => {
   }
 };
 
-// Logout All Devices (authenticated) — increments tokenVersion to invalidate all issued JWTs
+// Logout All Devices (authenticated) — atomically increments tokenVersion to invalidate all issued JWTs
 export const logoutAllSessions = async (req, res) => {
   try {
-    const nextTokenVersion = (Number(req.user?.tokenVersion) || 0) + 1;
-
     await User.findByIdAndUpdate(
       req.user._id,
-      { $set: { tokenVersion: nextTokenVersion } },
+      { $inc: { tokenVersion: 1 } },
       { new: true }
     );
 
@@ -314,7 +332,7 @@ export const logoutAllSessions = async (req, res) => {
       message: 'Signed out of all devices successfully.',
     });
   } catch (error) {
-    console.error('Logout all sessions error:', error.message);
+    console.error('Logout all sessions error:', sanitizeLogMessage(error));
 
     return res.status(500).json({
       success: false,

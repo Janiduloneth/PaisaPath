@@ -429,7 +429,7 @@ export const createBill = async (req, res) => {
       data: enrichBillItem(created, todayKey),
     });
   } catch (error) {
-    console.error('CREATE BILL ERROR:', error.message);
+    console.error('CREATE BILL ERROR:', sanitizeMongoMessage(error?.message));
 
     return res.status(500).json({
       success: false,
@@ -500,7 +500,7 @@ export const getBills = async (req, res) => {
       data: filtered,
     });
   } catch (error) {
-    console.error('GET BILLS ERROR:', error.message);
+    console.error('GET BILLS ERROR:', sanitizeMongoMessage(error?.message));
 
     return res.status(500).json({
       success: false,
@@ -536,7 +536,7 @@ export const getBillById = async (req, res) => {
       data: enrichBillItem(bill, getColomboTodayKey()),
     });
   } catch (error) {
-    console.error('GET BILL ERROR:', error.message);
+    console.error('GET BILL ERROR:', sanitizeMongoMessage(error?.message));
 
     return res.status(500).json({
       success: false,
@@ -677,7 +677,7 @@ export const updateBill = async (req, res) => {
       data: enrichBillItem(updated, getColomboTodayKey()),
     });
   } catch (error) {
-    console.error('UPDATE BILL ERROR:', error.message);
+    console.error('UPDATE BILL ERROR:', sanitizeMongoMessage(error?.message));
 
     return res.status(500).json({
       success: false,
@@ -1003,7 +1003,7 @@ export const markBillUnpaid = async (req, res) => {
       data: enrichBillItem(updated, getColomboTodayKey()),
     });
   } catch (error) {
-    console.error('MARK BILL UNPAID ERROR:', error.message);
+    console.error('MARK BILL UNPAID ERROR:', sanitizeMongoMessage(error?.message));
 
     return res.status(500).json({
       success: false,
@@ -1012,7 +1012,7 @@ export const markBillUnpaid = async (req, res) => {
   }
 };
 
-// Delete a bill or subscription
+// Delete a bill or subscription (transactional cascade cancellation of linked recurring rule)
 export const deleteBill = async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) {
@@ -1022,42 +1022,69 @@ export const deleteBill = async (req, res) => {
       });
     }
 
-    const deleted = await BillSubscription.findOneAndDelete({
-      _id: req.params.id,
-      user: req.user._id,
-    });
-
-    if (!deleted) {
-      return res.status(404).json({
-        success: false,
-        message: 'Bill or subscription not found.',
-      });
-    }
-
     const canCascadeRecurring =
-      deleted.recurringRule &&
-      (mongoose.connection.readyState === 1 ||
-        Object.prototype.hasOwnProperty.call(
-          RecurringTransaction,
-          'findOneAndUpdate'
-        ));
-    if (canCascadeRecurring) {
-      try {
-        await RecurringTransaction.findOneAndUpdate(
-          { _id: deleted.recurringRule, user: req.user._id, status: 'active' },
-          { $set: { status: 'cancelled', nextRunDate: null } }
-        );
-      } catch (cascadeError) {
-        console.error('DELETE BILL RECURRING CASCADE ERROR:', cascadeError.message);
+      mongoose.connection.readyState === 1 ||
+      Object.prototype.hasOwnProperty.call(
+        RecurringTransaction,
+        'findOneAndUpdate'
+      );
+
+    await runInMongoTransaction(async (session) => {
+      const findOpts = session ? { session } : undefined;
+
+      const deleted = await BillSubscription.findOneAndDelete(
+        { _id: req.params.id, user: req.user._id },
+        findOpts
+      );
+
+      if (!deleted) {
+        throw new HttpAbortError(404, 'Bill or subscription not found.');
       }
-    }
+
+      if (deleted.recurringRule && canCascadeRecurring) {
+        try {
+          await RecurringTransaction.findOneAndUpdate(
+            {
+              _id: deleted.recurringRule,
+              user: req.user._id,
+              status: 'active',
+            },
+            { $set: { status: 'cancelled', nextRunDate: null } },
+            findOpts
+          );
+        } catch (cascadeError) {
+          if (session) throw cascadeError;
+          console.error(
+            'DELETE BILL RECURRING CASCADE ERROR:',
+            sanitizeMongoMessage(cascadeError?.message)
+          );
+        }
+      }
+    });
 
     return res.status(200).json({
       success: true,
       message: 'Bill or subscription deleted successfully',
     });
   } catch (error) {
-    console.error('DELETE BILL ERROR:', error.message);
+    if (error instanceof HttpAbortError) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+      });
+    }
+    if (error instanceof TransactionNotSupportedError) {
+      console.error(
+        'DELETE BILL TRANSACTION POLICY ERROR:',
+        sanitizeMongoMessage(error.message)
+      );
+      return res.status(503).json({
+        success: false,
+        message:
+          'Transactional storage is currently unavailable. Bill was not deleted.',
+      });
+    }
+    console.error('DELETE BILL ERROR:', sanitizeMongoMessage(error?.message));
 
     return res.status(500).json({
       success: false,
