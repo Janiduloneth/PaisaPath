@@ -8,7 +8,7 @@ PaisaPath is a full-stack personal finance SaaS application built with React, Vi
 
 ## Core Capabilities (Phases 1 – 8)
 
-- **Authentication & Security:** HS256 JWT authentication, strict per-user data isolation, `CLIENT_URL` CORS allowlist, per-IP rate limiting on auth & AI query routes, hardened HTTP security headers, and centralized JSON error handling.
+- **Authentication & Session Security:** Dual-transport HS256 authentication supporting `HttpOnly` + `SameSite` + production `Secure` session cookies (zero raw JWT in `localStorage`) alongside backward-compatible `Authorization: Bearer <token>`, stateless HMAC-SHA256 `X-CSRF-Token` + `Origin`/`Referer` verification, atomic `tokenVersion` session revocation, `/api/auth/session` & `/api/auth/refresh` rotation, strict per-user data isolation, `CLIENT_URL` CORS allowlist, IPv6-normalized rate limiting, hardened HTTP security headers, and sanitized JSON error handling.
 - **Transactions & Reporting:** Full CRUD with optional pagination (`?page=&limit=`), monthly/yearly/custom financial reports, CSV export (formula-injection protected), and print-ready PDF views.
 - **Smart Budgets & Alerts:** Monthly and weekly budgets (overall and category-based) with duplicate prevention, live `Asia/Colombo` spending progress, and supportive budget alerts at 50%, 75%, 90%, 100%, and over-100%.
 - **Recurring Transactions:** Daily, weekly, monthly (month-end anchor-preserving), and yearly (leap-day aware) schedules with idempotent transaction generation and pause/resume/cancel controls.
@@ -88,18 +88,18 @@ npm --prefix client run dev
 
 ## API Reference (Summary)
 
-All `/api/*` routes (except `/api/health`, `/api/auth/register`, and `/api/auth/login`) require `Authorization: Bearer <token>`.
+All `/api/*` routes (except `/api/health`, `/api/health/ready`, `/api/auth/register`, `/api/auth/login`, and `/api/auth/logout`) require authentication via either the `HttpOnly` `paisapath_token` session cookie (with `X-CSRF-Token` on state-changing requests) or `Authorization: Bearer <token>`.
 
 | Domain | Endpoints |
 | --- | --- |
 | Health | `GET /api/health`, `GET /api/health/ready` |
-| Auth | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/change-password`, `POST /api/auth/logout-all` |
+| Auth & Sessions | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/session`, `POST /api/auth/refresh`, `POST /api/auth/change-password`, `POST /api/auth/logout-all` |
 | Transactions | `GET/POST /api/transactions` (optional `?page=&limit=`), `GET/PUT/DELETE /api/transactions/:id` |
 | Budgets | `GET/POST /api/budgets`, `GET/PUT/DELETE /api/budgets/:id` |
 | Notifications | `GET /api/notifications`, `POST /api/notifications/refresh`, `PATCH /api/notifications/read-all`, `PATCH /api/notifications/dismiss-all`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/:id/dismiss` |
 | Recurring | `GET/POST /api/recurring-transactions`, `POST /api/recurring-transactions/process`, `GET/PUT/DELETE /api/recurring-transactions/:id`, `PATCH /api/recurring-transactions/:id/(pause\|resume\|cancel)` |
 | Bills & Subs | `GET/POST /api/bills`, `GET/PUT/DELETE /api/bills/:id`, `PATCH /api/bills/:id/(pay\|unpaid)` |
-| Savings Goals & Plans | `GET/POST /api/savings-goals`, `GET/PUT/DELETE /api/savings-goals/:id`, `GET/POST /api/savings-plans`, `PUT/DELETE /api/savings-plans/:id`, `PATCH /api/savings-plans/:id/(pause\|resume)`, `POST /api/savings-plans/:id/record-contribution`, `GET /api/savings-intelligence` |
+| Savings Goals & Plans | `GET/POST /api/savings-goals`, `GET/PUT/DELETE /api/savings-goals/:id`, `POST /api/savings-goals/:id/add-money`, `GET/POST /api/savings-plans`, `PUT/DELETE /api/savings-plans/:id`, `PATCH /api/savings-plans/:id/(pause\|resume)`, `POST /api/savings-plans/:id/record-contribution`, `GET /api/savings-intelligence` |
 | Wealth, Debt & Intelligence | `GET /api/net-worth`, `POST/PUT/DELETE /api/net-worth/items`, `GET/POST/PUT/DELETE /api/debts`, `PATCH /api/debts/:id/payment`, `GET /api/financial-intelligence` |
 | PaisaPath AI | `POST /api/ai/query`, `GET /api/ai/insights`, `POST /api/ai/recommendations/:recId/dismiss` |
 | Companion Preferences | `GET/PUT /api/preferences` |
@@ -110,13 +110,16 @@ All `/api/*` routes (except `/api/health`, `/api/auth/register`, and `/api/auth/
 ## Testing & Verification
 
 ```bash
-# Backend automated tests (Node built-in test runner)
+# Backend automated unit & security tests (Node built-in test runner)
 npm --prefix server test
+
+# Isolated MongoDB replica-set ACID & standalone compatibility integration tests
+npm --prefix server run test:integration
 
 # Backend JS syntax check
 find server -name '*.js' -not -path '*/node_modules/*' -exec node --check {} +
 
-# Frontend unit tests
+# Frontend unit & React component tests (Node test runner + Vitest + Testing Library)
 npm --prefix client test
 
 # Frontend lint & production build

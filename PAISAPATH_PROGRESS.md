@@ -158,14 +158,31 @@
      - Added `server/tests/transactionalReliability.test.js` (`5` offline policy, rollback, idempotency, security, and reconciliation tests) and `server/tests/integration/replicaSetTransactions.integration.test.js` (`npm --prefix server run test:integration`, `--test-timeout=90000`, `--logpath` pipe-deadlock fix, bounded timeouts, and idempotent cleanup).
      - Verified in `3.68s` against real ephemeral local MongoDB `8.2.7` (`rs0` replica set + standalone `mongod`): real ACID commits/rollbacks on transfers & bill payments, 5-way concurrent distinct transfers (0 lost updates), 5-way concurrent duplicate transfer & recurring bill races (`1` winner / `4 × 409`), 9-domain financial reconciliation, cross-user IDOR isolation, and standalone production `503` refusal vs. non-production compensating rollback.
 
-### Final Pre-Deployment Quality Gate Results (Offline Automated vs. Live)
-- **Offline Automated Checks (Executed & PASSED):**
-   - **Backend Automated Tests (`npm --prefix server test`):** **89 / 89 PASSED** (26 suites)
-   - **Backend JS Syntax Checks (`node --check`):** **83 / 83 PASSED**
-   - **Frontend Unit Tests (`npm --prefix client run test:unit`):** **4 / 4 PASSED** (2 suites)
-   - **Frontend React Component Tests (`npm --prefix client run test:components`):** **14 / 14 PASSED** (6 test files)
-   - **Frontend ESLint (`npm --prefix client run lint`):** **PASSED** (0 errors, 0 warnings)
-   - **Frontend Production Build (`npm --prefix client run build`):** **PASSED** (10 lazy-split chunks, entry `290.04 kB` / `86.62 kB` gzip)
+10. **Phase 3 — Production-Grade Security, Database Scalability, Session Hardening & Final Audits (All Pushed to `origin/main`):**
+    - **Stage 3A — Financial Concurrency, Auth Atomicity & Security Hardening (`30dc476`):**
+      - ACID transactions + optimistic concurrency + idempotency across `recordDebtPayment`, `recordPlanContribution`, atomic `POST /api/savings-goals/:id/add-money`, `deleteAccount`, and recurring occurrence generation; atomic `$inc` `tokenVersion`, JWT `iss`/`aud` validation, IPv4-mapped IPv6 & IPv6 `/64` rate-limiter normalization, per-email login throttling, centralized `sanitizeLogMessage`, and bounded `AbortController` client timeouts.
+    - **Stage 3B-1, 3B-2 & 3B-3 — Database Concurrency, Query Scalability & Index Optimization (`ee8a355`, `e3a8ad3`, `51c5cce`):**
+      - Fixed `NetWorthSnapshot` concurrent upsert `E11000` race, added per-user single-flight `syncCoordinator` + optimistic stale-delete guards across notification services, hardened bounded MongoDB connection pool settings (`autoIndex: false` in production), applied `.lean()` + minimal projections + bounded date windows + `insertMany`/`bulkWrite` batching, and optimized the 15-collection MongoDB index catalog (`59 → 48` indexes: `15` `_id_` + `33` secondary, verified sort-free `IXSCAN` via `explain("executionStats")` and documented in `INDEX_MIGRATION_GUIDE.md`).
+    - **Phase 3 Final Audit Remediation (`4aeb8d9`):**
+      - Remediated all 6 High, 15 Medium, and 10 Low audit findings across 48 files (`min: 0.01` monetary guards, `Idempotency-Key` + `recordTransaction: false` validation, standalone rollback hardening, `changePassword` `tokenVersion` TOCTOU fix, CORS `exposedHeaders`, frontend sticky `Idempotency-Key` retries, `ConfirmDialog` focus trap, Mongoose `{ returnDocument: 'after' }` migration).
+    - **Phase 3C — Frontend Performance & WCAG Accessibility (`87566bd`):**
+      - Deferred `getBudgets()` and `getRecurringTransactions()` to lazy tab-visit loading (reducing initial Overview mount requests from `7 → 5` and eliminating duplicate login recurring-sync contention), added bounded `Intl.DateTimeFormat` caching in `client/src/utils/dateUtils.js`, memoized transaction sorting/filtering, added unique `useId()` SVG gradient/dialog IDs, enriched chart screen-reader summaries, added `role="progressbar"` + form `aria-label`/`htmlFor` semantics, and added profile-menu click-outside + `Escape` focus return.
+    - **Phase 3D — Comprehensive Test Coverage & CI Reliability (`6840402`):**
+      - Added backend `MAX_AMOUNT`, leap-day/month-end/`Asia/Colombo`, zero-decimal `JPY`, malformed JSON, `413` payload, and invalid `ObjectId` boundary tests; added component coverage across all 6 remaining frontend views (`NotificationCenter`, `RecurringTransactions`, `BillsSubscriptions`, `SavingsIntelligence`, `FinancialIntelligence`, `PaisaPathAI`); expanded isolated replica-set integration tests; added an automated `mongo-integration` job in `.github/workflows/ci.yml`; verified live `npm audit` (`0` vulnerabilities on server and client).
+    - **Phase 3E — HttpOnly Cookie Sessions, HMAC CSRF & Session Lifecycle (`f323d69`):**
+      - Implemented zero-dependency `HttpOnly` + `SameSite` + production `Secure` session cookies (`paisapath_token`) and stateless HMAC-SHA256 `(userId, tokenVersion, nonce)`-bound CSRF protection (`X-CSRF-Token` + `Origin`/`Referer` verification), `/api/auth/session`, `/api/auth/refresh` rotation, and `/api/auth/logout` cookie clearing, eliminating raw JWT storage in `localStorage` for browser cookie sessions while preserving 100% `Authorization: Bearer` backward compatibility.
+    - **Phases 4 & 5 — Complete Security & 19-Module Financial Audit (`a5bc0b4`):**
+      - Hardened currency aggregation maps (`balancesByCurrency`, `summaryByCurrency`) with null-prototype objects against prototype-key collisions, added `X-Permitted-Cross-Domain-Policies: none`, enforced consistent 2-decimal `roundCurrency` on `SavingsGoal`, `NetWorthItem`, and `DebtAccount` fields, fixed dismissed AI recommendation fallback to `steady-check-in`, and verified cross-module financial reconciliation.
+
+### Latest Verified Pre-Deployment Quality Gate Results
+- **Automated Quality & Security Suites (Executed & PASSED):**
+   - **Backend Automated Unit & Security Tests (`npm --prefix server test`):** **141 / 141 PASSED** (`38` suites)
+   - **Isolated MongoDB `8.2.7` Replica-Set & Standalone Integration Tests (`npm --prefix server run test:integration`):** **6 / 6 PASSED** (`2` suites, `0` Mongoose deprecation warnings)
+   - **Backend JS Syntax Checks (`node --check`):** **96 / 96 PASSED**
+   - **Frontend Unit Tests (`npm --prefix client run test:unit`):** **5 / 5 PASSED** (`2` suites)
+   - **Frontend React Component Tests (`npm --prefix client run test:components`):** **31 / 31 PASSED** (`9` test files covering all 12 views)
+   - **Frontend ESLint (`npm --prefix client run lint`):** **PASSED** (`0` errors, `0` warnings)
+   - **Frontend Production Build (`npm --prefix client run build`):** **PASSED** (`10` lazy-split route chunks, entry `296.46 kB` / `88.57 kB` gzip)
    - **Backend production dependency audit (`npm --prefix server audit --omit=dev`):** **0 vulnerabilities**
    - **Frontend dependency audit (`npm --prefix client audit`):** **0 vulnerabilities**
 - **Isolated Local Live Integration & Browser Checks (Executed & PASSED — Zero Atlas Impact):**

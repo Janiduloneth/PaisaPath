@@ -63,6 +63,10 @@ Never commit real `.env` files. Configure all production secrets exclusively in 
 | `FINANCIAL_MUTATION_RATE_LIMIT_MAX` | Optional | `60` | Per-user rate limit on critical financial mutations |
 | `AI_RATE_LIMIT_MAX` | Optional | `60` | Per-user rate limit on `/api/ai/*` endpoints |
 | `JWT_REQUIRE_ISS_AUD` | Recommended | `true` | Strictly rejects JWTs lacking `iss`/`aud` claims (enable after any 7-day legacy token window) |
+| `COOKIE_SAME_SITE` | Recommended | `lax` (same-site subdomains, e.g. `app.yourdomain.com` + `api.yourdomain.com`) or `none` (separate registrable domains, e.g. `*.vercel.app` + `*.onrender.com`) | Controls `SameSite` policy on `HttpOnly` `paisapath_token` and `paisapath_csrf` cookies |
+| `COOKIE_SECURE` | Recommended | `true` (automatically enabled in `NODE_ENV=production` or when `COOKIE_SAME_SITE=none`) | Ensures session cookies transmit exclusively over HTTPS |
+| `SESSION_REFRESH_RATE_LIMIT_MAX` | Optional | `30` | Max `/api/auth/refresh` requests per user per 15-min window |
+| `LOGOUT_RATE_LIMIT_MAX` | Optional | `30` | Max `/api/auth/logout` requests per IP per 15-min window |
 | `MONGO_MAX_POOL_SIZE` | Optional | `25` (`5–100`) | Bounded MongoDB connection pool ceiling (also `MONGO_MIN_POOL_SIZE`, `MONGO_MAX_IDLE_TIME_MS`, `MONGO_CONNECT_TIMEOUT_MS`, `MONGO_SOCKET_TIMEOUT_MS`) |
 | `ALLOW_STANDALONE_TRANSACTIONS_FALLBACK` | Optional | `false` | Production defaults to refusing non-atomic standalone writes with `503`; keep unset/`false` on Atlas replica sets |
 | `AI_API_KEY` | Optional (reserved) | `replace-with-your-provider-api-key` | Reserved for a future external LLM adapter; **not required today** |
@@ -129,13 +133,34 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 
 ---
 
-## 6. Post-Deploy Live Verification Checklist
+## 6. Complete Production Deployment Checklist (Pre-Flight → Go-Live → Verification)
 
-Do not declare production deployment complete until every item below is verified against the **actual live HTTPS URLs**:
+Do **not** deploy until every Pre-Flight item is checked, and do **not** declare production live until every Post-Deploy item is verified against actual HTTPS URLs:
 
-1. `GET https://<api-domain>/api/health/ready` returns HTTP `200`, `ready: true`, `database: "connected"`, `timeZone: "Asia/Colombo"`, and `Strict-Transport-Security` header.
-2. `OPTIONS` / `GET` from `https://<frontend-domain>` succeeds with matching `Access-Control-Allow-Origin`; requests from an unauthorized origin return HTTP `403` JSON.
+### A. Pre-Flight Quality & Security Gates
+- [ ] `npm --prefix server test` passes (`141/141` unit & security tests).
+- [ ] `npm --prefix server run test:integration` passes (`6/6` replica-set ACID & standalone policy tests).
+- [ ] `npm --prefix client test` passes (`5/5` unit + `31/31` component tests across all 12 views).
+- [ ] `npm --prefix client run lint` and `npm --prefix client run build` succeed with `0` errors.
+- [ ] `npm --prefix server audit --omit=dev` and `npm --prefix client audit` report `0` high/critical vulnerabilities.
+- [ ] `git status` confirms no `.env` files, backup dumps, or secrets are tracked.
+
+### B. MongoDB Atlas & Secret Manager Readiness
+- [ ] Dedicated production MongoDB Atlas database user created with least-privilege `readWrite` on `paisapath` only (legacy compromised user removed per `SECURITY.md`).
+- [ ] Atlas Network Access restricted strictly to production backend static egress IP(s) (`/32`) or Private Endpoint — **never** `0.0.0.0/0`.
+- [ ] Production index catalog (`48` indexes across `15` collections) verified or migrated using [INDEX_MIGRATION_GUIDE.md](INDEX_MIGRATION_GUIDE.md) (`autoIndex` is `false` in production).
+- [ ] Automated Atlas Cloud Backups / PITR (M10+) or scheduled encrypted `mongodump` backups configured per [BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md).
+- [ ] Fresh 48-byte `JWT_SECRET` generated and stored exclusively in the backend host's encrypted secret manager.
+
+### C. Backend & Frontend Configuration
+- [ ] Backend environment configured: `NODE_ENV=production`, `MONGO_URI`, `JWT_SECRET` (32+ chars), `CLIENT_URL=https://<frontend-domain>`, `TRUST_PROXY=1` (or exact proxy hop count), `COOKIE_SECURE=true`, and `COOKIE_SAME_SITE=lax` (same registrable domain) or `COOKIE_SAME_SITE=none` (cross-domain SPA + API).
+- [ ] Load balancer / PaaS readiness probe pointed at `GET /api/health/ready` over HTTPS.
+- [ ] Frontend build environment configured with `VITE_API_URL=https://<api-domain>` (no trailing slash, zero secrets in `VITE_*`).
+
+### D. Post-Deploy Live HTTPS Smoke Verification
+1. `GET https://<api-domain>/api/health/ready` returns HTTP `200`, `ready: true`, `database: "connected"`, `transactionsSupported: true`, `timeZone: "Asia/Colombo"`, and `Strict-Transport-Security`.
+2. `OPTIONS` / `GET` from `https://<frontend-domain>` succeeds with matching `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials: true`; requests from an unauthorized origin return HTTP `403` JSON.
 3. Frontend loads cleanly over HTTPS with zero mixed-content or CORS console errors.
-4. Register / login flow works over HTTPS, JWT-protected routes reject unauthenticated requests (`401`), and a test transaction persists across reload (clean up synthetic test account afterward, never touching real user data).
-5. Rate-limit headers (`RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`) appear on `/api/auth/login` and reflect the real client IP (confirming `TRUST_PROXY` is set accurately).
-6. Atlas Network Access contains **no** `0.0.0.0/0` entry and expired local developer IPs are removed.
+4. Register / login flow issues `HttpOnly; Secure` `paisapath_token` cookie, stores zero raw JWT in `localStorage`, sends `X-CSRF-Token` on mutations, rejects missing/forged CSRF tokens with `403`, clears cookies on `POST /api/auth/logout`, and persists a synthetic test transaction across reload (delete synthetic test account afterward, never touching real user data).
+5. Rate-limit headers (`RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`) appear on `/api/auth/login` and reflect the real client IP (confirming `TRUST_PROXY` hop count).
+6. Atlas Network Access confirmed free of `0.0.0.0/0` and expired developer IPs.
