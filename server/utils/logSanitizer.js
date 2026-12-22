@@ -18,6 +18,11 @@ export const sanitizeLogMessage = (input) => {
     .replace(/(mongodb(?:\+srv)?:\/\/)[^\s@]+@/gi, '$1[REDACTED]@')
     // Redact Bearer tokens in Authorization headers or error text
     .replace(/\b(Bearer)\s+[A-Za-z0-9._~+/-]+=*/gi, '$1 [REDACTED]')
+    // Redact session or CSRF cookie values in Cookie/Set-Cookie log fragments
+    .replace(
+      /\b(paisapath_(?:token|csrf))=[^;\s]+/gi,
+      '$1=[REDACTED_COOKIE]'
+    )
     // Redact raw JWT tokens (header.payload.signature)
     .replace(
       /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,

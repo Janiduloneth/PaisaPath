@@ -2,6 +2,14 @@
 import User from '../models/User.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { getAllowedOrigins } from '../config/corsOrigins.js';
+import {
+  CSRF_HEADER_NAME,
+  clearSessionCookies,
+  generateCsrfToken,
+  setSessionCookies,
+  validateRequestOrigin,
+} from '../utils/cookieSecurity.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 import {
   isPlainObject,
@@ -116,10 +124,22 @@ export const registerUser = async (req, res) => {
       password: hashedPassword,
     });
 
+    const activeTokenVersion = Number(user.tokenVersion) || 0;
+    const token = generateToken(user._id, activeTokenVersion);
+    const csrfToken = setSessionCookies(
+      req,
+      res,
+      token,
+      user._id,
+      activeTokenVersion
+    );
+
     return res.status(201).json({
       success: true,
       message: 'Account created successfully.',
-      token: generateToken(user._id, user.tokenVersion || 0),
+      token,
+      csrfToken,
+      cookieSession: true,
       user: {
         id: user._id,
         name: user.name,
@@ -211,11 +231,23 @@ export const loginUser = async (req, res) => {
       });
     }
 
+    const activeTokenVersion = Number(user.tokenVersion) || 0;
+    const token = generateToken(user._id, activeTokenVersion);
+    const csrfToken = setSessionCookies(
+      req,
+      res,
+      token,
+      user._id,
+      activeTokenVersion
+    );
+
     // Successful login
     return res.status(200).json({
       success: true,
       message: 'Login successful.',
-      token: generateToken(user._id, user.tokenVersion || 0),
+      token,
+      csrfToken,
+      cookieSession: true,
       user: {
         id: user._id,
         name: user.name,
@@ -314,11 +346,21 @@ export const changePassword = async (req, res) => {
     }
 
     const activeTokenVersion = Number(updatedUser.tokenVersion) || 0;
+    const token = generateToken(updatedUser._id, activeTokenVersion);
+    const csrfToken = setSessionCookies(
+      req,
+      res,
+      token,
+      updatedUser._id,
+      activeTokenVersion
+    );
 
     return res.status(200).json({
       success: true,
       message: 'Password updated successfully. All other sessions have been signed out.',
-      token: generateToken(updatedUser._id, activeTokenVersion),
+      token,
+      csrfToken,
+      cookieSession: true,
       user: {
         id: updatedUser._id,
         name: updatedUser.name,
@@ -335,6 +377,94 @@ export const changePassword = async (req, res) => {
   }
 };
 
+// Logout Current Session — clears HttpOnly session and CSRF cookies safely
+export const logoutSession = async (req, res) => {
+  try {
+    const originCheck = validateRequestOrigin(req, getAllowedOrigins());
+    if (!originCheck.ok) {
+      return res.status(403).json({
+        success: false,
+        code: originCheck.code,
+        message: originCheck.message,
+      });
+    }
+
+    clearSessionCookies(req, res);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Logged out successfully.',
+    });
+  } catch (error) {
+    console.error('Logout session error:', sanitizeLogMessage(error));
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to log out.',
+    });
+  }
+};
+
+// Get Current Authenticated Session & CSRF Bootstrap (authenticated)
+export const getCurrentSession = async (req, res) => {
+  try {
+    const activeTokenVersion = Number(req.user.tokenVersion) || 0;
+    const csrfToken = generateCsrfToken(req.user._id, activeTokenVersion);
+    res.setHeader(CSRF_HEADER_NAME, csrfToken);
+
+    return res.status(200).json({
+      success: true,
+      authenticated: true,
+      authTransport: req.authTransport || 'bearer',
+      csrfToken,
+      user: {
+        id: req.user._id,
+        name: req.user.name,
+        email: req.user.email,
+      },
+    });
+  } catch (error) {
+    console.error('Get current session error:', sanitizeLogMessage(error));
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to inspect current session.',
+    });
+  }
+};
+
+// Rotate / Refresh Active Session Token & CSRF Cookie (authenticated)
+export const refreshSessionToken = async (req, res) => {
+  try {
+    const activeTokenVersion = Number(req.user.tokenVersion) || 0;
+    const token = generateToken(req.user._id, activeTokenVersion);
+    const csrfToken = setSessionCookies(
+      req,
+      res,
+      token,
+      req.user._id,
+      activeTokenVersion
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Session refreshed successfully.',
+      token,
+      csrfToken,
+      cookieSession: true,
+      user: {
+        id: req.user._id,
+        name: req.user.name,
+        email: req.user.email,
+      },
+    });
+  } catch (error) {
+    console.error('Refresh session error:', sanitizeLogMessage(error));
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to refresh session.',
+    });
+  }
+};
+
 // Logout All Devices (authenticated) — atomically increments tokenVersion to invalidate all issued JWTs
 export const logoutAllSessions = async (req, res) => {
   try {
@@ -342,6 +472,7 @@ export const logoutAllSessions = async (req, res) => {
       req.user._id,
       { $inc: { tokenVersion: 1 } }
     );
+    clearSessionCookies(req, res);
 
     return res.status(200).json({
       success: true,

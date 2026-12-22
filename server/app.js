@@ -20,15 +20,10 @@ import investmentRoutes from './routes/investmentRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import { apiRateLimiter } from './middleware/rateLimitMiddleware.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
+import { getAllowedOrigins, normalizeOrigin } from './config/corsOrigins.js';
 import { getMongoTopologyInfo } from './utils/mongoTransaction.js';
 
-const DEFAULT_DEV_ORIGINS = [
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-];
-
-const normalizeOrigin = (origin) =>
-  typeof origin === 'string' ? origin.trim().replace(/\/+$/, '') : '';
+export { getAllowedOrigins };
 
 export const parseTrustProxy = (raw) => {
   if (raw === undefined || raw === null) return false;
@@ -44,23 +39,6 @@ export const parseTrustProxy = (raw) => {
     return hops > 0 && hops <= 10 ? hops : false;
   }
   return false;
-};
-
-export const getAllowedOrigins = () => {
-  const configured = process.env.CLIENT_URL;
-
-  if (typeof configured === 'string' && configured.trim()) {
-    return configured
-      .split(',')
-      .map(normalizeOrigin)
-      .filter((origin) => Boolean(origin) && origin !== '*');
-  }
-
-  if (process.env.NODE_ENV === 'production') {
-    return [];
-  }
-
-  return DEFAULT_DEV_ORIGINS;
 };
 
 const corsOptions = {
@@ -82,9 +60,21 @@ const corsOptions = {
     corsError.code = 'CORS_NOT_ALLOWED';
     return callback(corsError);
   },
+  credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
-  exposedHeaders: ['RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'Retry-After'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'Idempotency-Key',
+    'X-CSRF-Token',
+  ],
+  exposedHeaders: [
+    'RateLimit-Limit',
+    'RateLimit-Remaining',
+    'RateLimit-Reset',
+    'Retry-After',
+    'X-CSRF-Token',
+  ],
   optionsSuccessStatus: 204,
 };
 

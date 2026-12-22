@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
+  COOKIE_SESSION_MARKER,
   getTransactions,
   getToken,
+  getCsrfToken,
+  logout,
+  refreshSession,
   addMoneyToSavingsGoal,
   changeUserPassword,
   loginUser,
@@ -13,12 +17,14 @@ describe('Client API 401 Session Revocation, Timeout & Atomic Deposit Hardening'
 
   beforeEach(() => {
     localStorage.clear()
+    sessionStorage.clear()
   })
 
   afterEach(() => {
     vi.useRealTimers()
     globalThis.fetch = originalFetch
     localStorage.clear()
+    sessionStorage.clear()
   })
 
   it('revokes localStorage token and dispatches paisaPath:unauthorized on non-JSON 401 proxy responses', async () => {
@@ -191,5 +197,75 @@ describe('Client API 401 Session Revocation, Timeout & Atomic Deposit Hardening'
       duplicate: true,
       retryAfter: '30',
     })
+  })
+
+  it('uses HttpOnly cookie session mode without storing raw JWT in localStorage and attaches X-CSRF-Token automatically', async () => {
+    globalThis.fetch = vi
+      .fn()
+      // 1. Login returns cookieSession=true + csrfToken
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        headers: new Headers({ 'X-CSRF-Token': 'csrf-token-initial' }),
+        json: async () => ({
+          success: true,
+          cookieSession: true,
+          token: 'raw-jwt-should-not-be-stored-in-localstorage',
+          csrfToken: 'csrf-token-initial',
+          user: { id: 'u-1', name: 'Kasun', email: 'kasun@example.com' },
+        }),
+      })
+      // 2. State-changing deposit sends credentials: 'include' + X-CSRF-Token and NO Authorization header
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({
+          success: true,
+          goal: { _id: 'g-1', savedAmount: 2500 },
+        }),
+      })
+      // 3. Refresh session rotates CSRF token
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        headers: new Headers({ 'X-CSRF-Token': 'csrf-token-rotated' }),
+        json: async () => ({
+          success: true,
+          cookieSession: true,
+          csrfToken: 'csrf-token-rotated',
+          user: { id: 'u-1', name: 'Kasun', email: 'kasun@example.com' },
+        }),
+      })
+      // 4. Logout notifies /api/auth/logout to expire HttpOnly cookies
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({ success: true }),
+      })
+
+    await loginUser({ email: 'kasun@example.com', password: 'Password123' })
+
+    // Raw JWT MUST NOT be written to localStorage
+    expect(localStorage.getItem('paisaPathToken')).toBeNull()
+    expect(localStorage.getItem('paisaPathSession')).toBe('cookie')
+    expect(getToken()).toBe(COOKIE_SESSION_MARKER)
+    expect(getCsrfToken()).toBe('csrf-token-initial')
+
+    await addMoneyToSavingsGoal('g-1', 500)
+    const depositCallOpts = globalThis.fetch.mock.calls[1][1]
+    expect(depositCallOpts.credentials).toBe('include')
+    expect(depositCallOpts.headers['X-CSRF-Token']).toBe('csrf-token-initial')
+    expect(depositCallOpts.headers.Authorization).toBeUndefined()
+
+    await refreshSession()
+    expect(getCsrfToken()).toBe('csrf-token-rotated')
+
+    logout()
+    expect(getToken()).toBeNull()
+    expect(getCsrfToken()).toBeNull()
+    expect(globalThis.fetch).toHaveBeenCalledTimes(4)
+    expect(globalThis.fetch.mock.calls[3][0]).toContain('/api/auth/logout')
   })
 })

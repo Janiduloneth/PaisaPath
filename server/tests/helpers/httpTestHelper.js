@@ -101,9 +101,17 @@ export const invokeApp = (
         outHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v);
       }
 
+      const rawSetCookie = res.getHeader('set-cookie');
+      const setCookies = Array.isArray(rawSetCookie)
+        ? rawSetCookie.map(String)
+        : rawSetCookie
+          ? [String(rawSetCookie)]
+          : [];
+
       resolve({
         status: res.statusCode,
         headers: outHeaders,
+        setCookies,
         body: json,
         text: rawText,
       });

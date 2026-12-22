@@ -2,6 +2,16 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import { JWT_AUDIENCE, JWT_ISSUER } from '../controllers/authController.js';
+import { getAllowedOrigins } from '../config/corsOrigins.js';
+import {
+  CSRF_COOKIE_NAME,
+  CSRF_HEADER_NAME,
+  SESSION_COOKIE_NAME,
+  generateCsrfToken,
+  parseCookies,
+  verifyCookieRequestCsrf,
+  verifyCsrfTokenValue,
+} from '../utils/cookieSecurity.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 import { execLean } from '../utils/queryHelpers.js';
 import { isValidObjectId } from '../utils/validation.js';
@@ -18,14 +28,33 @@ const protect = async (req, res, next) => {
     }
 
     let token;
+    let authTransport = null;
+    const cookies = parseCookies(req.headers.cookie);
 
-    // Check Authorization Header strictly ("Bearer <token>")
-    if (typeof req.headers.authorization === 'string') {
+    // 1. Prefer explicit Authorization Header ("Bearer <token>") for full backward compatibility.
+    // If an Authorization header is present at all, never fall back silently to an ambient cookie.
+    if (
+      typeof req.headers.authorization === 'string' &&
+      req.headers.authorization.trim() !== ''
+    ) {
       const parts = req.headers.authorization.trim().split(/\s+/);
 
       if (parts.length === 2 && parts[0] === 'Bearer' && parts[1]) {
         token = parts[1];
+        authTransport = 'bearer';
+      } else {
+        return res.status(401).json({
+          success: false,
+          message: 'Not authorized. Please login.',
+        });
       }
+    } else if (
+      typeof cookies[SESSION_COOKIE_NAME] === 'string' &&
+      cookies[SESSION_COOKIE_NAME].trim() !== ''
+    ) {
+      // 2. Fallback to HttpOnly session cookie for browser sessions
+      token = cookies[SESSION_COOKIE_NAME].trim();
+      authTransport = 'cookie';
     }
 
     if (!token) {
@@ -111,8 +140,39 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // Attach User to Request
+    // Enforce CSRF + Origin verification for state-changing requests authenticated via HttpOnly cookie
+    if (authTransport === 'cookie') {
+      const csrfCheck = verifyCookieRequestCsrf(req, user, {
+        allowedOrigins: getAllowedOrigins(),
+        cookies,
+      });
+      if (!csrfCheck.ok) {
+        return res.status(403).json({
+          success: false,
+          code: csrfCheck.code,
+          message: csrfCheck.message,
+        });
+      }
+
+      // On safe read requests (GET/HEAD), expose a valid session-bound CSRF token header
+      // so reopened browser tabs (including cross-origin SPA deployments) stay synchronized.
+      const method = String(req.method || 'GET').toUpperCase();
+      if (method === 'GET' || method === 'HEAD') {
+        const existingCookieCsrf = cookies[CSRF_COOKIE_NAME];
+        const activeCsrf = verifyCsrfTokenValue(
+          existingCookieCsrf,
+          user._id,
+          currentVersion
+        )
+          ? existingCookieCsrf
+          : generateCsrfToken(user._id, currentVersion);
+        res.setHeader(CSRF_HEADER_NAME, activeCsrf);
+      }
+    }
+
+    // Attach User and Transport metadata to Request
     req.user = user;
+    req.authTransport = authTransport;
 
     return next();
   } catch (error) {

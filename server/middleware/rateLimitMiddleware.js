@@ -304,6 +304,25 @@ export const logoutAllRateLimiter = createRateLimiter({
   message: 'Too many session revocation requests. Please try again later.',
 });
 
+export const sessionRefreshRateLimiter = createRateLimiter({
+  windowMs: DEFAULT_WINDOW_MS,
+  maxRequests: 30,
+  windowEnvVar: 'AUTH_RATE_LIMIT_WINDOW_MS',
+  maxEnvVar: 'SESSION_REFRESH_RATE_LIMIT_MAX',
+  keyPrefix: 'auth-session-refresh',
+  keyGenerator: (req) => (req.user?._id ? `user:${req.user._id}` : null),
+  message: 'Too many session refresh requests. Please try again later.',
+});
+
+export const logoutRateLimiter = createRateLimiter({
+  windowMs: DEFAULT_WINDOW_MS,
+  maxRequests: 30,
+  windowEnvVar: 'AUTH_RATE_LIMIT_WINDOW_MS',
+  maxEnvVar: 'LOGOUT_RATE_LIMIT_MAX',
+  keyPrefix: 'auth-logout',
+  message: 'Too many logout requests. Please try again later.',
+});
+
 export const heavyAnalyticsRateLimiter = createRateLimiter({
   windowMs: DEFAULT_WINDOW_MS,
   maxRequests: 60,

@@ -12,20 +12,112 @@ export const createIdempotencyKey = (prefix = 'req') =>
     ? `${prefix}_${crypto.randomUUID()}`
     : `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
-// Get saved authentication token
+export const COOKIE_SESSION_MARKER = 'cookie-session';
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+const readCookieValue = (cookieName) => {
+  if (typeof document === 'undefined' || typeof document.cookie !== 'string') {
+    return null;
+  }
+  const pairs = document.cookie.split(';');
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = pair.slice(0, eqIdx).trim();
+    if (key === cookieName) {
+      try {
+        return decodeURIComponent(pair.slice(eqIdx + 1).trim());
+      } catch {
+        return pair.slice(eqIdx + 1).trim();
+      }
+    }
+  }
+  return null;
+};
+
+export const getCsrfToken = () => {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const stored = sessionStorage.getItem('paisaPathCsrfToken');
+      if (stored) return stored;
+    }
+  } catch {
+    // Ignore storage access errors in restricted environments
+  }
+  return readCookieValue('paisapath_csrf');
+};
+
+const saveCsrfToken = (csrfToken) => {
+  if (!csrfToken) return;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem('paisaPathCsrfToken', csrfToken);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+};
+
+const getExplicitBearerToken = () => {
+  const stored = localStorage.getItem('paisaPathToken');
+  return stored && stored !== COOKIE_SESSION_MARKER ? stored : null;
+};
+
+// Get saved authentication token or active HttpOnly cookie session marker
 export const getToken = () => {
-  return localStorage.getItem('paisaPathToken');
+  const explicitToken = getExplicitBearerToken();
+  if (explicitToken) return explicitToken;
+  return localStorage.getItem('paisaPathSession') === 'cookie'
+    ? COOKIE_SESSION_MARKER
+    : null;
 };
 
-// Save authentication token
-const saveToken = (token) => {
-  localStorage.setItem('paisaPathToken', token);
+// Persist session state: HttpOnly cookie mode never writes raw JWTs into Web Storage
+const persistAuthSession = (data) => {
+  if (data?.csrfToken) {
+    saveCsrfToken(data.csrfToken);
+  }
+  if (data?.cookieSession) {
+    localStorage.removeItem('paisaPathToken');
+    localStorage.setItem('paisaPathSession', 'cookie');
+  } else if (data?.token) {
+    localStorage.setItem('paisaPathToken', data.token);
+  }
+  if (data?.user) {
+    localStorage.setItem('paisaPathUser', JSON.stringify(data.user));
+  }
 };
 
-// Remove authentication token and user
-export const logout = () => {
+const clearLocalSession = () => {
   localStorage.removeItem('paisaPathToken');
+  localStorage.removeItem('paisaPathSession');
   localStorage.removeItem('paisaPathUser');
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem('paisaPathCsrfToken');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+// Remove local session state and clear server HttpOnly session cookies best-effort
+export const logout = ({ notifyServer = true } = {}) => {
+  const csrfToken = getCsrfToken();
+  const hadSession = Boolean(getToken());
+  clearLocalSession();
+
+  if (notifyServer && hadSession && typeof fetch === 'function') {
+    const headers = csrfToken ? { 'X-CSRF-Token': csrfToken } : {};
+    Promise.resolve(
+      fetch(`${API_URL}/api/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+      })
+    ).catch(() => {});
+  }
 };
 
 // Get logged-in user
@@ -46,20 +138,25 @@ export const getCurrentUser = () => {
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 
 const apiRequest = async (endpoint, options = {}) => {
-  const token = getToken();
+  const explicitBearerToken = getExplicitBearerToken();
+  const activeSession = getToken();
   const {
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     signal: externalSignal,
     ...fetchOptions
   } = options;
 
+  const method = String(fetchOptions.method || 'GET').toUpperCase();
+  const csrfToken = !SAFE_METHODS.has(method) ? getCsrfToken() : null;
+
   const headers = {
     ...(fetchOptions.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
     ...fetchOptions.headers,
   };
 
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  if (explicitBearerToken) {
+    headers.Authorization = `Bearer ${explicitBearerToken}`;
   }
 
   const controller = new AbortController();
@@ -86,6 +183,7 @@ const apiRequest = async (endpoint, options = {}) => {
   try {
     response = await fetch(`${API_URL}${endpoint}`, {
       ...fetchOptions,
+      credentials: fetchOptions.credentials || 'include',
       headers,
       signal: controller.signal,
     });
@@ -107,14 +205,19 @@ const apiRequest = async (endpoint, options = {}) => {
     }
   }
 
+  const responseCsrf = response.headers?.get?.('X-CSRF-Token');
+  if (responseCsrf) {
+    saveCsrfToken(responseCsrf);
+  }
+
   // Handle HTTP 401 carefully before normal response parsing:
   // - Never clear session on public auth endpoints (/api/auth/login, /api/auth/register)
-  // - Preserve the active JWT for structured validation errors like INVALID_CURRENT_PASSWORD
+  // - Preserve the active session for structured validation errors like INVALID_CURRENT_PASSWORD
   // - Revoke local session state on genuine expired/revoked tokens AND non-JSON gateway 401s
   const isPublicAuthEndpoint =
     endpoint === '/api/auth/login' || endpoint === '/api/auth/register';
 
-  if (response.status === 401 && token && !isPublicAuthEndpoint) {
+  if (response.status === 401 && activeSession && !isPublicAuthEndpoint) {
     let errorData = null;
     try {
       errorData = await response.json();
@@ -129,7 +232,7 @@ const apiRequest = async (endpoint, options = {}) => {
       throw err;
     }
 
-    logout();
+    clearLocalSession();
     window.dispatchEvent(new Event('paisaPath:unauthorized'));
 
     const err = new Error('Your session has expired. Please log in again.');
@@ -178,13 +281,7 @@ export const registerUser = async (userData) => {
     body: JSON.stringify(userData),
   });
 
-  if (data.token) {
-    saveToken(data.token);
-    localStorage.setItem(
-      'paisaPathUser',
-      JSON.stringify(data.user)
-    );
-  }
+  persistAuthSession(data);
 
   return data;
 };
@@ -199,13 +296,7 @@ export const loginUser = async (credentials) => {
     body: JSON.stringify(credentials),
   });
 
-  if (data.token) {
-    saveToken(data.token);
-    localStorage.setItem(
-      'paisaPathUser',
-      JSON.stringify(data.user)
-    );
-  }
+  persistAuthSession(data);
 
   return data;
 };
@@ -217,10 +308,26 @@ export const changeUserPassword = async ({ currentPassword, newPassword }) => {
     body: JSON.stringify({ currentPassword, newPassword }),
   });
 
-  if (data.token) {
-    saveToken(data.token);
-  }
+  persistAuthSession(data);
 
+  return data;
+};
+
+// Inspect active session & synchronize CSRF token
+export const fetchCurrentSession = async () => {
+  const data = await apiRequest('/api/auth/session');
+  if (data?.csrfToken) {
+    saveCsrfToken(data.csrfToken);
+  }
+  return data;
+};
+
+// Rotate / Refresh active session cookie & CSRF token
+export const refreshSession = async () => {
+  const data = await apiRequest('/api/auth/refresh', {
+    method: 'POST',
+  });
+  persistAuthSession(data);
   return data;
 };
 
@@ -229,7 +336,7 @@ export const logoutAllDevices = async () => {
   const data = await apiRequest('/api/auth/logout-all', {
     method: 'POST',
   });
-  logout();
+  clearLocalSession();
   return data;
 };
 
