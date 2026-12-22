@@ -75,3 +75,39 @@ jobs:
 
       - name: Run frontend production build
         run: npm --prefix client run build
+
+  mongo-integration:
+    runs-on: ubuntu-latest
+    needs: verify
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install MongoDB Community Server binary (mongod)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y gnupg curl
+          curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | \
+            sudo gpg -o /usr/share/keyrings/mongodb-server-8.0.gpg --dearmor
+          CODENAME="$(. /etc/os-release && echo "${UBUNTU_CODENAME:-noble}")"
+          if [ "$CODENAME" != "noble" ] && [ "$CODENAME" != "jammy" ]; then
+            CODENAME="noble"
+          fi
+          echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/ubuntu ${CODENAME}/mongodb-org/8.0 multiverse" | \
+            sudo tee /etc/apt/sources.list.d/mongodb-org-8.0.list
+          sudo apt-get update -y
+          sudo apt-get install -y mongodb-org-server
+          sudo systemctl stop mongod || true
+          mongod --version
+
+      - name: Install backend dependencies
+        run: npm --prefix server ci
+
+      - name: Run isolated MongoDB replica-set and standalone integration suite
+        run: npm --prefix server run test:integration

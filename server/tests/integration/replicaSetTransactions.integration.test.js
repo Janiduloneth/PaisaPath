@@ -25,6 +25,11 @@ import AccountTransfer from '../../models/AccountTransfer.js';
 import InvestmentHolding from '../../models/InvestmentHolding.js';
 import { getColomboTodayKey } from '../../utils/recurringDateUtils.js';
 import { roundCurrency } from '../../utils/currencyUtils.js';
+import {
+  registerRateLimiter,
+  loginRateLimiter,
+  loginEmailRateLimiter,
+} from '../../middleware/rateLimitMiddleware.js';
 import { invokeApp, stubProperties } from '../helpers/httpTestHelper.js';
 
 const TEST_JWT_SECRET = 'isolated-integration-test-jwt-secret-key-32-chars';
@@ -271,6 +276,9 @@ describe('Phase 2A/2C/2D Real MongoDB Replica-Set ACID Transactions & Financial 
   let prevNodeEnv;
 
   before(async () => {
+    registerRateLimiter.reset();
+    loginRateLimiter.reset();
+    loginEmailRateLimiter.reset();
     prevJwtSecret = process.env.JWT_SECRET;
     prevNodeEnv = process.env.NODE_ENV;
     process.env.JWT_SECRET = TEST_JWT_SECRET;
@@ -1528,6 +1536,141 @@ describe('Phase 2A/2C/2D Real MongoDB Replica-Set ACID Transactions & Financial 
       'user_1_snapshotDate_1'
     );
   });
+
+  it('reconciles debt lifecycle snapshots, cross-currency JPY transfers, investment portfolio valuation, and multi-tenant isolation', { timeout: 25_000 }, async () => {
+    const regC = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/register',
+      body: { name: 'Chathura Silva', email: 'tx.chathura@example.com', password: 'Password123' },
+    });
+    assert.equal(regC.status, 201);
+    const tokenC = regC.body.token;
+
+    const loginB = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { email: 'tx.bob@example.com', password: 'Password123' },
+    });
+    assert.equal(loginB.status, 200);
+    const tokenB = loginB.body.token;
+
+    // 1. Create asset + debt -> NetWorthSnapshot reflects both asset and active debt liability
+    const nwAsset = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/net-worth/items',
+      headers: { Authorization: `Bearer ${tokenC}` },
+      body: { name: 'Treasury Deposit', itemType: 'asset', category: 'Cash', value: 500000, valuationType: 'verified' },
+    });
+    assert.equal(nwAsset.status, 201);
+
+    const createdDebtRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/debts',
+      headers: { Authorization: `Bearer ${tokenC}` },
+      body: {
+        name: 'Auto Loan',
+        debtType: 'auto_loan',
+        principalBalance: 120000,
+        interestRate: 11.5,
+        minimumPayment: 10000,
+      },
+    });
+    assert.equal(createdDebtRes.status, 201);
+    const debtId = createdDebtRes.body.data._id;
+
+    let nwCheck = await invokeApp(app, {
+      url: '/api/net-worth',
+      headers: { Authorization: `Bearer ${tokenC}` },
+    });
+    assert.equal(nwCheck.body.summary.totalAssets, 500000);
+    assert.equal(nwCheck.body.summary.totalLiabilities, 120000);
+    assert.equal(nwCheck.body.summary.netWorth, 380000);
+
+    // 2. Pay down Rs. 20,000 on debt -> snapshot & net worth update to Rs. 400,000
+    const payRes = await invokeApp(app, {
+      method: 'PATCH',
+      url: `/api/debts/${debtId}/payment`,
+      headers: { Authorization: `Bearer ${tokenC}` },
+      body: { amount: 20000 },
+    });
+    assert.equal(payRes.status, 200);
+
+    nwCheck = await invokeApp(app, {
+      url: '/api/net-worth',
+      headers: { Authorization: `Bearer ${tokenC}` },
+    });
+    assert.equal(nwCheck.body.summary.totalLiabilities, 100000);
+    assert.equal(nwCheck.body.summary.netWorth, 400000);
+
+    // 3. Cross-currency USD -> zero-decimal JPY transfer rounds converted JPY cleanly
+    const usdAcc = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { Authorization: `Bearer ${tokenC}` },
+        body: { name: 'USD Travel Account', accountType: 'bank', currency: 'USD', balance: 1000 },
+      })
+    ).body.data;
+    const jpyAcc = (
+      await invokeApp(app, {
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { Authorization: `Bearer ${tokenC}` },
+        body: { name: 'JPY Wallet', accountType: 'wallet', currency: 'JPY', balance: 10000 },
+      })
+    ).body.data;
+
+    const fxTransfer = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/accounts/transfer',
+      headers: { Authorization: `Bearer ${tokenC}` },
+      body: {
+        fromAccountId: usdAcc._id,
+        toAccountId: jpyAcc._id,
+        amount: 100.25,
+        exchangeRate: 152.33,
+      },
+    });
+    assert.equal(fxTransfer.status, 201);
+    assert.equal((await Account.findById(usdAcc._id)).balance, 899.75);
+    // 100.25 * 152.33 = 15271.0825 -> JPY rounds to 15271 -> 10000 + 15271 = 25271
+    assert.equal((await Account.findById(jpyAcc._id)).balance, 25271);
+
+    // 4. Investment holding creation & portfolio summary + strict tenant isolation against Bob
+    const holdingRes = await invokeApp(app, {
+      method: 'POST',
+      url: '/api/investments',
+      headers: { Authorization: `Bearer ${tokenC}` },
+      body: {
+        name: 'Global Index ETF',
+        symbol: 'GLB',
+        assetClass: 'etf',
+        currency: 'LKR',
+        quantity: 12.5,
+        averageCost: 4000,
+        currentPrice: 4400,
+      },
+    });
+    assert.equal(holdingRes.status, 201);
+
+    const portfolioC = await invokeApp(app, {
+      url: '/api/investments',
+      headers: { Authorization: `Bearer ${tokenC}` },
+    });
+    assert.equal(portfolioC.status, 200);
+    assert.equal(portfolioC.body.summaryByCurrency.LKR.costBasis, 50000);
+    assert.equal(portfolioC.body.summaryByCurrency.LKR.valuedCostBasis, 50000);
+    assert.equal(portfolioC.body.summaryByCurrency.LKR.currentValue, 55000);
+    assert.equal(portfolioC.body.summaryByCurrency.LKR.unrealizedGainLoss, 5000);
+
+    // Bob cannot read or mutate Chathura's holdings or debts
+    const bobDeleteHolding = await invokeApp(app, {
+      method: 'DELETE',
+      url: `/api/investments/${holdingRes.body.data._id}`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    assert.equal(bobDeleteHolding.status, 404);
+  });
 });
 
 describe('Phase 2A Standalone MongoDB Compatibility Policy (Isolated Standalone mongod)', () => {
@@ -1536,6 +1679,9 @@ describe('Phase 2A Standalone MongoDB Compatibility Policy (Isolated Standalone 
   let prevNodeEnv;
 
   before(async () => {
+    registerRateLimiter.reset();
+    loginRateLimiter.reset();
+    loginEmailRateLimiter.reset();
     prevJwtSecret = process.env.JWT_SECRET;
     prevNodeEnv = process.env.NODE_ENV;
     process.env.JWT_SECRET = TEST_JWT_SECRET;
