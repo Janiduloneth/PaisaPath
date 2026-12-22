@@ -17,6 +17,7 @@ import {
 } from '../utils/currencyUtils.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import {
+  MAX_AMOUNT,
   isPlainObject,
   isValidObjectId,
   parseDateKeyString,
@@ -241,6 +242,14 @@ export const updateAccount = async (req, res) => {
       const parsed = parseAccountBalance(req.body.balance, effectiveCurrency.value);
       if (parsed.error) return res.status(400).json({ success: false, message: parsed.error });
       updateFields.balance = parsed.value;
+    } else if (hasOwn(req.body, 'currency')) {
+      const reRounded = roundForCurrency(
+        Number(existing.balance) || 0,
+        effectiveCurrency.value
+      );
+      if (reRounded !== Number(existing.balance)) {
+        updateFields.balance = reRounded;
+      }
     }
 
     if (hasOwn(req.body, 'institution')) {
@@ -271,7 +280,7 @@ export const updateAccount = async (req, res) => {
     const updated = await Account.findOneAndUpdate(
       { _id: req.params.id, user: req.user._id },
       { $set: updateFields },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     return res.status(200).json({
@@ -309,7 +318,9 @@ export const transferBetweenAccounts = async (req, res) => {
       });
     }
 
-    const parsedAmount = parsePositiveAmount(amount, 'Transfer amount');
+    const parsedAmount = parsePositiveAmount(amount, 'Transfer amount', {
+      min: 0.01,
+    });
     if (parsedAmount.error) {
       return res.status(400).json({ success: false, message: parsedAmount.error });
     }
@@ -346,7 +357,7 @@ export const transferBetweenAccounts = async (req, res) => {
 
     const executeTransferCore = async (session) => {
       const findOpts = session ? { session } : undefined;
-      const updateOpts = session ? { new: true, session } : { new: true };
+      const updateOpts = session ? { returnDocument: 'after', session } : { returnDocument: 'after' };
 
       if (idempotencyKey && canQueryTransfers) {
         const existingTransfer = await AccountTransfer.findOne(
@@ -403,6 +414,12 @@ export const transferBetweenAccounts = async (req, res) => {
           'Converted transfer amount rounds below the minimum transferable unit for the destination currency.'
         );
       }
+      if (conversion.convertedAmount > MAX_AMOUNT) {
+        throw new HttpAbortError(
+          400,
+          'Converted transfer amount exceeds the maximum allowed limit.'
+        );
+      }
 
       const fromOriginalBalance = Number(fromAcc.balance);
       const toOriginalBalance = Number(toAcc.balance);
@@ -414,6 +431,18 @@ export const transferBetweenAccounts = async (req, res) => {
         toOriginalBalance + conversion.convertedAmount,
         toAcc.currency
       );
+
+      if (
+        !Number.isFinite(nextFromBalance) ||
+        !Number.isFinite(nextToBalance) ||
+        Math.abs(nextFromBalance) > MAX_AMOUNT ||
+        Math.abs(nextToBalance) > MAX_AMOUNT
+      ) {
+        throw new HttpAbortError(
+          400,
+          'Resulting account balance exceeds the maximum allowed limit.'
+        );
+      }
 
       const updatedFrom = await Account.findOneAndUpdate(
         {
@@ -473,17 +502,20 @@ export const transferBetweenAccounts = async (req, res) => {
         return { transfer, updatedFrom, updatedTo };
       } catch (transferError) {
         // Inside an ACID MongoDB transaction, aborting rolls back both account updates automatically.
-        // In explicit standalone/stub fallback mode, run compensating rollback explicitly.
+        // In explicit standalone/stub fallback mode, run optimistic compensating rollbacks independently.
         if (!session) {
           try {
-            await Account.findOneAndUpdate(
-              { _id: fromAcc._id, user: req.user._id },
-              { $set: { balance: fromOriginalBalance } }
+            const rolledFrom = await Account.findOneAndUpdate(
+              { _id: fromAcc._id, user: req.user._id, balance: nextFromBalance },
+              { $set: { balance: fromOriginalBalance } },
+              { returnDocument: 'after' }
             );
-            if (updatedTo) {
-              await Account.findOneAndUpdate(
-                { _id: toAcc._id, user: req.user._id },
-                { $set: { balance: toOriginalBalance } }
+            if (!rolledFrom) {
+              console.warn(
+                'ACCOUNT TRANSFER ROLLBACK RECONCILIATION WARNING:',
+                sanitizeMongoMessage(
+                  `Source account ${fromAcc._id} changed concurrently before rollback; original balance was not overwritten.`
+                )
               );
             }
           } catch (rollbackError) {
@@ -491,6 +523,29 @@ export const transferBetweenAccounts = async (req, res) => {
               'ACCOUNT TRANSFER ROLLBACK ERROR:',
               sanitizeMongoMessage(rollbackError?.message)
             );
+          }
+
+          if (updatedTo) {
+            try {
+              const rolledTo = await Account.findOneAndUpdate(
+                { _id: toAcc._id, user: req.user._id, balance: nextToBalance },
+                { $set: { balance: toOriginalBalance } },
+                { returnDocument: 'after' }
+              );
+              if (!rolledTo) {
+                console.warn(
+                  'ACCOUNT TRANSFER ROLLBACK RECONCILIATION WARNING:',
+                  sanitizeMongoMessage(
+                    `Destination account ${toAcc._id} changed concurrently before rollback; original balance was not overwritten.`
+                  )
+                );
+              }
+            } catch (rollbackError) {
+              console.error(
+                'ACCOUNT TRANSFER ROLLBACK ERROR:',
+                sanitizeMongoMessage(rollbackError?.message)
+              );
+            }
           }
         }
         throw transferError;

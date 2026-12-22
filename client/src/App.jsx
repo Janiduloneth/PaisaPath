@@ -190,19 +190,9 @@ function App() {
     Boolean(getToken() && getCurrentUser())
   )
 
-  // Savings Notification Settings
-  const [savingsNotificationsEnabled, setSavingsNotificationsEnabled] =
-    useState(() => localStorage.getItem('paisaPathSavingsNotifications') !== 'false')
-
   const [savingsMilestoneMessage, setSavingsMilestoneMessage] =
     useState('')
-
-  useEffect(() => {
-    localStorage.setItem(
-      'paisaPathSavingsNotifications',
-      savingsNotificationsEnabled
-    )
-  }, [savingsNotificationsEnabled])
+  const [savingsIntelLoadError, setSavingsIntelLoadError] = useState('')
 
   // Savings Goal Form State
   const [showGoalForm, setShowGoalForm] = useState(false)
@@ -614,6 +604,7 @@ useEffect(() => {
 
   const refreshSavingsIntelligence = async () => {
     if (!getToken()) return
+    setSavingsIntelLoadError('')
 
     try {
       const [goalsData, plansData, intelData, txData] = await Promise.all([
@@ -628,6 +619,9 @@ useEffect(() => {
       setTransactions(txData)
     } catch (error) {
       console.error('Refresh Savings Intelligence Error:', error)
+      setSavingsIntelLoadError(
+        error.message || 'Failed to load savings intelligence.'
+      )
     }
 
     await refreshBudgetAlerts()
@@ -655,7 +649,7 @@ useEffect(() => {
       )
     }
 
-    await refreshBudgetAlerts()
+    await Promise.all([refreshBudgets(), refreshBudgetAlerts()])
   }
 
   const handleMarkNotificationRead = async (id, isRead = true) => {
@@ -860,16 +854,17 @@ useEffect(() => {
     }
   }, [currentUser])
 
-  // Load Savings Plans & Intelligence
+  // Load Savings Plans & Intelligence on login and when visiting Savings Goals
   useEffect(() => {
     let isActive = true
 
-    if (!currentUser || !getToken()) {
+    if (!currentUser || !getToken() || activePage !== 'Savings Goals') {
       return
     }
 
     const loadSavingsIntelligence = async () => {
       setSavingsIntelLoading(true)
+      setSavingsIntelLoadError('')
 
       try {
         const [plansRes, intelRes] = await Promise.all([
@@ -883,6 +878,11 @@ useEffect(() => {
         }
       } catch (error) {
         console.error('Load Savings Intelligence Error:', error)
+        if (isActive) {
+          setSavingsIntelLoadError(
+            error.message || 'Failed to load savings intelligence.'
+          )
+        }
       } finally {
         if (isActive) {
           setSavingsIntelLoading(false)
@@ -895,7 +895,7 @@ useEffect(() => {
     return () => {
       isActive = false
     }
-  }, [currentUser])
+  }, [currentUser, activePage])
 
   // Load Phase 4 Financial Intelligence, Net Worth & Debts on tab visit
   useEffect(() => {
@@ -1083,15 +1083,11 @@ useEffect(() => {
   }
 
   const handleUpdateNotificationPreferences = async (patch) => {
-    try {
-      const next = await updateUserPreferences({
-        notificationPreferences: patch,
-      })
-      if (next) setUserPreferences(next)
-      await refreshBudgetAlerts()
-    } catch (error) {
-      console.error('Update Notification Preferences Error:', error)
-    }
+    const next = await updateUserPreferences({
+      notificationPreferences: patch,
+    })
+    if (next) setUserPreferences(next)
+    await refreshBudgetAlerts()
   }
 
   const handleToggleDashboardSection = async (sectionId) => {
@@ -1186,8 +1182,6 @@ useEffect(() => {
         await addSavingsGoal(goalData)
       }
 
-      const updatedGoals = await getSavingsGoals()
-      setSavingsGoals(updatedGoals)
       await refreshSavingsIntelligence()
 
       setGoalFormData({
@@ -1242,8 +1236,6 @@ useEffect(() => {
         try {
           setConfirmBusy(true)
           await deleteSavingsGoal(id)
-          const updatedGoals = await getSavingsGoals()
-          setSavingsGoals(updatedGoals)
           await refreshSavingsIntelligence()
           showToast('Savings goal deleted.', 'success')
         } catch (error) {
@@ -1311,8 +1303,10 @@ useEffect(() => {
       const newProgress =
         (newSavedAmount / targetAmount) * 100
 
-      if (savingsNotificationsEnabled) {
-        const milestones = [25, 50, 75, 100]
+      const milestonesEnabled =
+        userPreferences?.notificationPreferences?.goalMilestones !== false
+      if (milestonesEnabled) {
+        const milestones = [100, 75, 50, 25]
 
         const reachedMilestone = milestones.find(
           (milestone) =>
@@ -1331,8 +1325,6 @@ useEffect(() => {
         }
       }
 
-      const updatedGoals = await getSavingsGoals()
-      setSavingsGoals(updatedGoals)
       await refreshSavingsIntelligence()
 
       setAddingMoneyGoalId(null)
@@ -1500,7 +1492,11 @@ useEffect(() => {
               : 'amount-expense'
         }
       >
-        {transaction.type === 'expense' ? '-' : '+'}
+        {transaction.type === 'expense'
+          ? '-'
+          : transaction.type === 'income'
+            ? '+'
+            : ''}
         Rs. {formatAmount(transaction.amount)}
       </strong>
 
@@ -1893,8 +1889,9 @@ useEffect(() => {
 
             <div className="form-grid">
               <div className="form-group">
-                <label>Transaction Name *</label>
+                <label htmlFor="tx-name">Transaction Name *</label>
                 <input
+                  id="tx-name"
                   type="text"
                   name="name"
                   placeholder="e.g. Monthly Salary"
@@ -1905,8 +1902,9 @@ useEffect(() => {
               </div>
 
               <div className="form-group">
-                <label>Amount (Rs.) *</label>
+                <label htmlFor="tx-amount">Amount (Rs.) *</label>
                 <input
+                  id="tx-amount"
                   type="number"
                   name="amount"
                   placeholder="Enter amount"
@@ -1919,8 +1917,9 @@ useEffect(() => {
               </div>
 
               <div className="form-group">
-                <label>Transaction Type *</label>
+                <label htmlFor="tx-type">Transaction Type *</label>
                 <select
+                  id="tx-type"
                   name="type"
                   value={formData.type}
                   onChange={handleFormChange}
@@ -1932,8 +1931,9 @@ useEffect(() => {
               </div>
 
               <div className="form-group">
-                <label>Category *</label>
+                <label htmlFor="tx-category">Category *</label>
                 <input
+                  id="tx-category"
                   type="text"
                   name="category"
                   placeholder="e.g. Salary, Food, Transport"
@@ -1944,8 +1944,9 @@ useEffect(() => {
               </div>
 
               <div className="form-group">
-                <label>Date *</label>
+                <label htmlFor="tx-date">Date *</label>
                 <input
+                  id="tx-date"
                   type="date"
                   name="date"
                   value={formData.date}
@@ -1955,8 +1956,9 @@ useEffect(() => {
               </div>
 
               <div className="form-group">
-                <label>Description</label>
+                <label htmlFor="tx-description">Description</label>
                 <input
+                  id="tx-description"
                   type="text"
                   name="description"
                   placeholder="Optional description"
@@ -2053,10 +2055,20 @@ useEffect(() => {
             <label>
               <input
                 type="checkbox"
-                checked={savingsNotificationsEnabled}
-                onChange={(e) =>
-                  setSavingsNotificationsEnabled(e.target.checked)
+                checked={
+                  userPreferences?.notificationPreferences?.goalMilestones !==
+                  false
                 }
+                onChange={(e) => {
+                  handleUpdateNotificationPreferences({
+                    goalMilestones: e.target.checked,
+                  }).catch((err) => {
+                    showToast(
+                      err?.message || 'Failed to update notification setting.',
+                      'error'
+                    )
+                  })
+                }}
               />
               Enable Savings Notifications
             </label>
@@ -2104,8 +2116,9 @@ useEffect(() => {
 
             <div className="form-grid">
               <div className="form-group">
-                <label>Goal Name *</label>
+                <label htmlFor="goal-name">Goal Name *</label>
                 <input
+                  id="goal-name"
                   type="text"
                   name="name"
                   placeholder="e.g. New Laptop"
@@ -2116,8 +2129,9 @@ useEffect(() => {
               </div>
 
               <div className="form-group">
-                <label>Target Amount (Rs.) *</label>
+                <label htmlFor="goal-target-amount">Target Amount (Rs.) *</label>
                 <input
+                  id="goal-target-amount"
                   type="number"
                   name="targetAmount"
                   placeholder="Enter target amount"
@@ -2130,8 +2144,9 @@ useEffect(() => {
               </div>
 
               <div className="form-group">
-                <label>Already Saved (Rs.)</label>
+                <label htmlFor="goal-saved-amount">Already Saved (Rs.)</label>
                 <input
+                  id="goal-saved-amount"
                   type="number"
                   name="savedAmount"
                   min="0"
@@ -2142,8 +2157,9 @@ useEffect(() => {
               </div>
 
               <div className="form-group">
-                <label>Target Date</label>
+                <label htmlFor="goal-target-date">Target Date</label>
                 <input
+                  id="goal-target-date"
                   type="date"
                   name="targetDate"
                   value={goalFormData.targetDate}
@@ -2344,6 +2360,7 @@ useEffect(() => {
           (n) => n.type === 'goal_milestone'
         )}
         loading={savingsIntelLoading}
+        loadError={savingsIntelLoadError}
         onRefreshAll={refreshSavingsIntelligence}
         onDismissNotification={handleDismissNotification}
       />
@@ -2625,6 +2642,7 @@ useEffect(() => {
     accountsData={accountsData}
     portfolioData={portfolioData}
     goals={savingsGoals}
+    preferredCurrency={userPreferences?.preferredCurrency || 'LKR'}
     loading={advancedLoading}
     loadError={advancedLoadError}
     onRefreshAll={refreshAdvancedFinance}

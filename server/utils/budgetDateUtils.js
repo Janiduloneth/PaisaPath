@@ -3,6 +3,40 @@ export const DEFAULT_TIME_ZONE = 'Asia/Colombo';
 const DATE_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const COLOMBO_UTC_OFFSET = '+05:30';
 
+const dateKeyFormatters = new Map();
+const displayFormatters = new Map();
+
+const getDateKeyFormatter = (timeZone) => {
+  let formatter = dateKeyFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    if (dateKeyFormatters.size < 32) {
+      dateKeyFormatters.set(timeZone, formatter);
+    }
+  }
+  return formatter;
+};
+
+const getDisplayFormatter = (options, timeZone) => {
+  const cacheKey = `${timeZone}|${JSON.stringify(options)}`;
+  let formatter = displayFormatters.get(cacheKey);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      ...options,
+      timeZone,
+    });
+    if (displayFormatters.size < 64) {
+      displayFormatters.set(cacheKey, formatter);
+    }
+  }
+  return formatter;
+};
+
 const pad2 = (value) => String(value).padStart(2, '0');
 
 const formatUtcDateKey = (utcDate) =>
@@ -44,12 +78,7 @@ export const getColomboDateKey = (value, timeZone = DEFAULT_TIME_ZONE) => {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return '';
 
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date);
+  const parts = getDateKeyFormatter(timeZone).formatToParts(date);
 
   const year = parts.find((part) => part.type === 'year')?.value;
   const month = parts.find((part) => part.type === 'month')?.value;
@@ -72,10 +101,7 @@ const formatDateKeyDisplay = (
     Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0, 0)
   );
 
-  return new Intl.DateTimeFormat('en-US', {
-    ...options,
-    timeZone,
-  }).format(anchor);
+  return getDisplayFormatter(options, timeZone).format(anchor);
 };
 
 // Build exact Asia/Colombo start/end boundaries for a monthly or weekly budget period.

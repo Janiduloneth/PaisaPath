@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   addBill,
   updateBill,
   payBill,
   markBillUnpaid,
   deleteBill,
+  createIdempotencyKey,
 } from './api/api'
 import { formatDisplayDate, getDateKey } from './utils/dateUtils'
 import { ConfirmDialog } from './components/FinTechVisuals'
@@ -51,6 +52,7 @@ function BillsSubscriptions({
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const [busyId, setBusyId] = useState(null)
+  const payIdemRef = useRef({ signature: '', key: '' })
   const [actionError, setActionError] = useState('')
   const [confirmDeleteItem, setConfirmDeleteItem] = useState(null)
 
@@ -185,16 +187,34 @@ function BillsSubscriptions({
   const handlePay = async (item) => {
     setNotice('')
     setActionError('')
+    const signature = `${item._id}:${item.dueDate}:${item.paidCount ?? 0}`
+    if (
+      payIdemRef.current.signature !== signature ||
+      !payIdemRef.current.key
+    ) {
+      payIdemRef.current = {
+        signature,
+        key: createIdempotencyKey('billpay'),
+      }
+    }
     try {
       setBusyId(item._id)
       const res = await payBill(item._id, true, {
         expectedDueDate: item.dueDate,
+        idempotencyKey: payIdemRef.current.key,
       })
+      payIdemRef.current = { signature: '', key: '' }
       setNotice(res.message || 'Payment recorded.')
       if (onRefreshAll) {
         await onRefreshAll()
       }
     } catch (error) {
+      if (error?.status === 409 || error?.duplicate) {
+        payIdemRef.current = { signature: '', key: '' }
+        if (onRefreshAll) {
+          await onRefreshAll()
+        }
+      }
       setActionError(error.message || 'Failed to mark as paid.')
     } finally {
       setBusyId(null)
@@ -506,7 +526,7 @@ function BillsSubscriptions({
                 </label>
               )}
 
-            {formError && <p className="form-error">{formError}</p>}
+            {formError && <p className="form-error" role="alert">{formError}</p>}
 
             <div className="budget-form-actions">
               <button
@@ -560,7 +580,7 @@ function BillsSubscriptions({
           </div>
         </div>
 
-        {loadError && <p className="form-error">{loadError}</p>}
+        {loadError && <p className="form-error" role="alert">{loadError}</p>}
 
         {loading ? (
           <p className="muted-text">Loading bills and subscriptions...</p>

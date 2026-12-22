@@ -274,10 +274,11 @@ export const createBill = async (req, res) => {
       });
     }
 
-    const parsedAmount = parsePositiveAmount(amount, 'Amount');
+    const parsedAmount = parsePositiveAmount(amount, 'Amount', { min: 0.01 });
     if (parsedAmount.error) {
       return res.status(400).json({ success: false, message: parsedAmount.error });
     }
+    parsedAmount.value = roundCurrency(parsedAmount.value);
 
     const parsedCategory = parseRequiredString(
       category || (parsedKind.value === 'subscription' ? 'Subscriptions' : 'Bills'),
@@ -430,6 +431,23 @@ export const createBill = async (req, res) => {
       data: enrichBillItem(created, todayKey),
     });
   } catch (error) {
+    if (error instanceof TransactionNotSupportedError) {
+      console.error(
+        'CREATE BILL TRANSACTION POLICY ERROR:',
+        sanitizeMongoMessage(error.message)
+      );
+      return res.status(503).json({
+        success: false,
+        message:
+          'Transactional storage is currently unavailable. Linked recurring bill was not created.',
+      });
+    }
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid bill or subscription data.',
+      });
+    }
     console.error('CREATE BILL ERROR:', sanitizeMongoMessage(error?.message));
 
     return res.status(500).json({
@@ -600,11 +618,13 @@ export const updateBill = async (req, res) => {
     }
 
     if (hasOwn(req.body, 'amount')) {
-      const parsed = parsePositiveAmount(req.body.amount, 'Amount');
+      const parsed = parsePositiveAmount(req.body.amount, 'Amount', {
+        min: 0.01,
+      });
       if (parsed.error) {
         return res.status(400).json({ success: false, message: parsed.error });
       }
-      updateFields.amount = parsed.value;
+      updateFields.amount = roundCurrency(parsed.value);
     }
 
     if (hasOwn(req.body, 'category')) {
@@ -666,7 +686,7 @@ export const updateBill = async (req, res) => {
     const updated = await BillSubscription.findOneAndUpdate(
       { _id: req.params.id, user: req.user._id },
       { $set: updateFields },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updated) {
@@ -682,6 +702,12 @@ export const updateBill = async (req, res) => {
       data: enrichBillItem(updated, getColomboTodayKey()),
     });
   } catch (error) {
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid bill or subscription data.',
+      });
+    }
     console.error('UPDATE BILL ERROR:', sanitizeMongoMessage(error?.message));
 
     return res.status(500).json({
@@ -737,6 +763,13 @@ export const markBillPaid = async (req, res) => {
     }
 
     const recordTransaction = req.body?.recordTransaction !== false;
+    if (idempotencyKey && !recordTransaction) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Idempotency-Key requires recordTransaction to be enabled so duplicate bill payments can be persisted and verified.',
+      });
+    }
     const todayKey = getColomboTodayKey();
 
     // Snapshot the target cycle BEFORE entering withTransaction so concurrent double-clicks
@@ -753,7 +786,27 @@ export const markBillPaid = async (req, res) => {
       });
     }
 
+    const billPaymentKey = idempotencyKey ? `idem:${idempotencyKey}` : null;
+    const canQueryTx =
+      mongoose.connection.readyState === 1 ||
+      Transaction.findOne !== mongoose.Model.findOne;
+
     if (initialBill.billingFrequency === 'one_time' && initialBill.status === 'paid') {
+      if (billPaymentKey && recordTransaction && canQueryTx) {
+        const existingPaymentTx = await Transaction.findOne({
+          user: req.user._id,
+          billSubscription: initialBill._id,
+          billPaymentKey,
+        });
+        if (existingPaymentTx) {
+          return res.status(409).json({
+            success: false,
+            duplicate: true,
+            transaction: existingPaymentTx,
+            message: 'This bill payment has already been recorded.',
+          });
+        }
+      }
       return res.status(400).json({
         success: false,
         message: 'This bill is already marked as paid.',
@@ -779,15 +832,10 @@ export const markBillPaid = async (req, res) => {
         )
       : targetDueDate;
 
-    const billPaymentKey = idempotencyKey ? `idem:${idempotencyKey}` : null;
-    const canQueryTx =
-      mongoose.connection.readyState === 1 ||
-      Transaction.findOne !== mongoose.Model.findOne;
-
     const { result, atomic, executionMode } = await runInMongoTransaction(
       async (session) => {
         const findOpts = session ? { session } : undefined;
-        const updateOpts = session ? { new: true, session } : { new: true };
+        const updateOpts = session ? { returnDocument: 'after', session } : { returnDocument: 'after' };
 
         if (billPaymentKey && recordTransaction && canQueryTx) {
           const existingPaymentTx = await Transaction.findOne(
@@ -846,17 +894,18 @@ export const markBillPaid = async (req, res) => {
 
         let createdTransaction = null;
         if (recordTransaction) {
+          const billForTx = updated || initialBill;
           const txPayload = {
             user: req.user._id,
-            name: initialBill.name,
-            amount: initialBill.amount,
-            category: initialBill.category,
+            name: billForTx.name,
+            amount: roundCurrency(Number(billForTx.amount)),
+            category: billForTx.category,
             type: 'expense',
             date: dateKeyToTransactionDate(todayKey),
             description:
-              initialBill.notes ||
-              `${initialBill.kind === 'subscription' ? 'Subscription' : 'Bill'} payment (due ${targetDueDate})`,
-            billSubscription: initialBill._id,
+              billForTx.notes ||
+              `${billForTx.kind === 'subscription' ? 'Subscription' : 'Bill'} payment (due ${targetDueDate})`,
+            billSubscription: billForTx._id,
             ...(billPaymentKey ? { billPaymentKey } : {}),
           };
 
@@ -866,11 +915,15 @@ export const markBillPaid = async (req, res) => {
               : await Transaction.create(txPayload);
           } catch (txCreateError) {
             // Inside an ACID MongoDB transaction, aborting rolls back BillSubscription automatically.
-            // In explicit standalone/stub fallback mode, revert the bill state explicitly.
+            // In explicit standalone/stub fallback mode, revert the bill state with an optimistic guard.
             if (!session) {
               try {
-                await BillSubscription.findOneAndUpdate(
-                  { _id: req.params.id, user: req.user._id },
+                const rolledBack = await BillSubscription.findOneAndUpdate(
+                  {
+                    _id: req.params.id,
+                    user: req.user._id,
+                    paidCount: targetPaidCount + 1,
+                  },
                   {
                     $set: {
                       status: initialBill.status,
@@ -878,8 +931,17 @@ export const markBillPaid = async (req, res) => {
                       lastPaidDate: initialBill.lastPaidDate ?? null,
                       paidCount: targetPaidCount,
                     },
-                  }
+                  },
+                  { returnDocument: 'after' }
                 );
+                if (!rolledBack) {
+                  console.warn(
+                    'BILL PAYMENT ROLLBACK RECONCILIATION WARNING:',
+                    sanitizeMongoMessage(
+                      `Bill ${req.params.id} changed concurrently before rollback; original state was not overwritten.`
+                    )
+                  );
+                }
               } catch (rollbackError) {
                 console.error(
                   'BILL PAYMENT ROLLBACK ERROR:',
@@ -994,7 +1056,7 @@ export const markBillUnpaid = async (req, res) => {
           lastPaidDate: decrementedCount === 0 ? null : bill.lastPaidDate,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updated) {
@@ -1054,7 +1116,7 @@ export const deleteBill = async (req, res) => {
             {
               _id: deleted.recurringRule,
               user: req.user._id,
-              status: 'active',
+              status: { $in: ['active', 'paused'] },
             },
             { $set: { status: 'cancelled', nextRunDate: null } },
             findOpts

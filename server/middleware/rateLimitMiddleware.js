@@ -208,11 +208,27 @@ export const createRateLimiter = ({
       Math.ceil((entry.resetAt - now) / 1000)
     );
 
-    res.setHeader('RateLimit-Limit', String(activeMax));
-    res.setHeader('RateLimit-Remaining', String(remaining));
-    res.setHeader('RateLimit-Reset', String(retryAfterSeconds));
+    const isBlocked = entry.count > activeMax;
+    const existingRemainingRaw =
+      typeof res.getHeader === 'function'
+        ? res.getHeader('RateLimit-Remaining')
+        : undefined;
+    const existingRemaining =
+      existingRemainingRaw !== undefined
+        ? Number.parseInt(String(existingRemainingRaw), 10)
+        : Number.NaN;
 
-    if (entry.count > activeMax) {
+    if (
+      isBlocked ||
+      !Number.isFinite(existingRemaining) ||
+      remaining < existingRemaining
+    ) {
+      res.setHeader('RateLimit-Limit', String(activeMax));
+      res.setHeader('RateLimit-Remaining', String(remaining));
+      res.setHeader('RateLimit-Reset', String(retryAfterSeconds));
+    }
+
+    if (isBlocked) {
       res.setHeader('Retry-After', String(retryAfterSeconds));
       return res.status(429).json({
         success: false,
@@ -306,6 +322,16 @@ export const financialMutationRateLimiter = createRateLimiter({
   keyPrefix: 'api-fin-mutation',
   keyGenerator: (req) => (req.user?._id ? `user:${req.user._id}` : null),
   message: 'Too many financial action requests. Please try again shortly.',
+});
+
+export const aiQueryRateLimiter = createRateLimiter({
+  windowMs: DEFAULT_WINDOW_MS,
+  maxRequests: 60,
+  windowEnvVar: 'AI_RATE_LIMIT_WINDOW_MS',
+  maxEnvVar: 'AI_RATE_LIMIT_MAX',
+  keyPrefix: 'ai-query',
+  keyGenerator: (req) => (req.user?._id ? `user:${req.user._id}` : null),
+  message: 'Too many AI queries. Please try again in a few minutes.',
 });
 
 export const apiRateLimiter = createRateLimiter({

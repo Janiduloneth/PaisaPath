@@ -368,7 +368,11 @@ export const parseBillingFrequency = (value) => {
 };
 
 export const parseReminderDays = (value, { defaultValue = 3 } = {}) => {
-  if (value === undefined || value === null || value === '') {
+  if (
+    value === undefined ||
+    value === null ||
+    (typeof value === 'string' && value.trim() === '')
+  ) {
     return { value: defaultValue };
   }
 

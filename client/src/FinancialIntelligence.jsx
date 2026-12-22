@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   addNetWorthItem,
   updateNetWorthItem,
@@ -7,6 +7,7 @@ import {
   updateDebtAccount,
   recordDebtPayment,
   deleteDebtAccount,
+  createIdempotencyKey,
 } from './api/api'
 import { formatDisplayDate } from './utils/dateUtils'
 import {
@@ -53,6 +54,8 @@ function FinancialIntelligence({
   })
   const [nwError, setNwError] = useState('')
   const [nwSaving, setNwSaving] = useState(false)
+  const [payingDebtBusy, setPayingDebtBusy] = useState(false)
+  const debtPayIdemRef = useRef({ signature: '', key: '' })
 
   // Debt Account Form
   const [showDebtForm, setShowDebtForm] = useState(false)
@@ -244,23 +247,40 @@ function FinancialIntelligence({
   }
 
   const handleRecordDebtPayment = async (debt) => {
+    if (payingDebtBusy) return
     setActionError('')
     const amount = Number(paymentAmount)
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setActionError('Enter a valid positive payment amount.')
+    if (!Number.isFinite(amount) || amount < 0.01) {
+      setActionError('Enter a valid positive payment amount (at least 0.01).')
       return
     }
+    const signature = `${debt._id}:${amount}`
+    if (debtPayIdemRef.current.signature !== signature || !debtPayIdemRef.current.key) {
+      debtPayIdemRef.current = {
+        signature,
+        key: createIdempotencyKey('debtpay'),
+      }
+    }
     try {
+      setPayingDebtBusy(true)
       const res = await recordDebtPayment(debt._id, {
         amount,
         recordTransaction: true,
+        idempotencyKey: debtPayIdemRef.current.key,
       })
+      debtPayIdemRef.current = { signature: '', key: '' }
       setNotice(res.message || 'Payment recorded.')
       setPayingDebtId(null)
       setPaymentAmount('')
       if (onRefreshAll) await onRefreshAll()
     } catch (error) {
+      if (error?.status === 409 && error?.duplicate) {
+        debtPayIdemRef.current = { signature: '', key: '' }
+        if (onRefreshAll) await onRefreshAll()
+      }
       setActionError(error.message || 'Failed to record payment.')
+    } finally {
+      setPayingDebtBusy(false)
     }
   }
 
@@ -474,8 +494,12 @@ function FinancialIntelligence({
                   <div className="budget-summary-card">
                     <span>MoM Expense Change</span>
                     <h3>
-                      {behavior.monthlyComparison.expenseDelta >= 0 ? '+' : ''}
-                      Rs. {formatAmount(behavior.monthlyComparison.expenseDelta)}
+                      {behavior.monthlyComparison.expenseDelta < 0
+                        ? '-'
+                        : behavior.monthlyComparison.expenseDelta > 0
+                          ? '+'
+                          : ''}
+                      Rs. {formatAmount(Math.abs(behavior.monthlyComparison.expenseDelta))}
                     </h3>
                     <p>
                       {behavior.monthlyComparison.currentMonthLabel} vs{' '}
@@ -577,9 +601,31 @@ function FinancialIntelligence({
                 type="button"
                 className="add-transaction-button"
                 onClick={() => {
-                  setShowNwForm(!showNwForm)
-                  setEditingNwId(null)
-                  setNwError('')
+                  if (showNwForm) {
+                    setShowNwForm(false)
+                    setEditingNwId(null)
+                    setNwForm({
+                      name: '',
+                      itemType: 'asset',
+                      category: 'Cash & Bank',
+                      value: '',
+                      valuationType: 'verified',
+                      notes: '',
+                    })
+                    setNwError('')
+                  } else {
+                    setEditingNwId(null)
+                    setNwForm({
+                      name: '',
+                      itemType: 'asset',
+                      category: 'Cash & Bank',
+                      value: '',
+                      valuationType: 'verified',
+                      notes: '',
+                    })
+                    setShowNwForm(true)
+                    setNwError('')
+                  }
                 }}
               >
                 {showNwForm ? '✕ Cancel' : '+ Add Asset / Liability'}
@@ -591,8 +637,9 @@ function FinancialIntelligence({
                 <h3>{editingNwId ? 'Update Valuation' : 'Add Net Worth Item'}</h3>
                 <div className="form-grid">
                   <div className="form-group">
-                    <label>Type *</label>
+                    <label htmlFor="nw-item-type">Type *</label>
                     <select
+                      id="nw-item-type"
                       value={nwForm.itemType}
                       onChange={(e) => setNwForm((p) => ({ ...p, itemType: e.target.value }))}
                     >
@@ -601,8 +648,9 @@ function FinancialIntelligence({
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Name *</label>
+                    <label htmlFor="nw-item-name">Name *</label>
                     <input
+                      id="nw-item-name"
                       type="text"
                       value={nwForm.name}
                       onChange={(e) => setNwForm((p) => ({ ...p, name: e.target.value }))}
@@ -611,8 +659,9 @@ function FinancialIntelligence({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Category *</label>
+                    <label htmlFor="nw-item-category">Category *</label>
                     <input
+                      id="nw-item-category"
                       type="text"
                       value={nwForm.category}
                       onChange={(e) => setNwForm((p) => ({ ...p, category: e.target.value }))}
@@ -621,8 +670,9 @@ function FinancialIntelligence({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Current Value (Rs.) *</label>
+                    <label htmlFor="nw-item-value">Current Value (Rs.) *</label>
                     <input
+                      id="nw-item-value"
                       type="number"
                       min="0"
                       step="0.01"
@@ -632,8 +682,9 @@ function FinancialIntelligence({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Valuation Source *</label>
+                    <label htmlFor="nw-valuation-source">Valuation Source *</label>
                     <select
+                      id="nw-valuation-source"
                       value={nwForm.valuationType}
                       onChange={(e) =>
                         setNwForm((p) => ({ ...p, valuationType: e.target.value }))
@@ -644,8 +695,9 @@ function FinancialIntelligence({
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Notes</label>
+                    <label htmlFor="nw-item-notes">Notes</label>
                     <input
+                      id="nw-item-notes"
                       type="text"
                       value={nwForm.notes}
                       onChange={(e) => setNwForm((p) => ({ ...p, notes: e.target.value }))}
@@ -653,7 +705,7 @@ function FinancialIntelligence({
                     />
                   </div>
                 </div>
-                {nwError && <p className="form-error">{nwError}</p>}
+                {nwError && <p className="form-error" role="alert">{nwError}</p>}
                 <button
                   type="submit"
                   className="save-transaction-button"
@@ -793,8 +845,9 @@ function FinancialIntelligence({
                 <h3>{editingDebtId ? 'Edit Debt Account' : 'Add Debt Account'}</h3>
                 <div className="form-grid">
                   <div className="form-group">
-                    <label>Debt Name *</label>
+                    <label htmlFor="debt-name">Debt Name *</label>
                     <input
+                      id="debt-name"
                       type="text"
                       value={debtForm.name}
                       onChange={(e) => setDebtForm((p) => ({ ...p, name: e.target.value }))}
@@ -803,8 +856,9 @@ function FinancialIntelligence({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Lender</label>
+                    <label htmlFor="debt-lender">Lender</label>
                     <input
+                      id="debt-lender"
                       type="text"
                       value={debtForm.lender}
                       onChange={(e) => setDebtForm((p) => ({ ...p, lender: e.target.value }))}
@@ -812,8 +866,9 @@ function FinancialIntelligence({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Debt Type *</label>
+                    <label htmlFor="debt-type">Debt Type *</label>
                     <select
+                      id="debt-type"
                       value={debtForm.debtType}
                       onChange={(e) => setDebtForm((p) => ({ ...p, debtType: e.target.value }))}
                     >
@@ -823,8 +878,9 @@ function FinancialIntelligence({
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Outstanding Balance (Rs.) *</label>
+                    <label htmlFor="debt-balance">Outstanding Balance (Rs.) *</label>
                     <input
+                      id="debt-balance"
                       type="number"
                       min="0.01"
                       step="0.01"
@@ -836,8 +892,9 @@ function FinancialIntelligence({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Annual Interest Rate (APR %) *</label>
+                    <label htmlFor="debt-apr">Annual Interest Rate (APR %) *</label>
                     <input
+                      id="debt-apr"
                       type="number"
                       min="0"
                       max="100"
@@ -850,8 +907,9 @@ function FinancialIntelligence({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Minimum Monthly Payment (Rs.)</label>
+                    <label htmlFor="debt-min-payment">Minimum Monthly Payment (Rs.)</label>
                     <input
+                      id="debt-min-payment"
                       type="number"
                       min="0"
                       step="0.01"
@@ -862,8 +920,9 @@ function FinancialIntelligence({
                     />
                   </div>
                   <div className="form-group">
-                    <label>Extra Monthly Payment (Rs.)</label>
+                    <label htmlFor="debt-extra-payment">Extra Monthly Payment (Rs.)</label>
                     <input
+                      id="debt-extra-payment"
                       type="number"
                       min="0"
                       step="0.01"
@@ -874,7 +933,7 @@ function FinancialIntelligence({
                     />
                   </div>
                 </div>
-                {debtError && <p className="form-error">{debtError}</p>}
+                {debtError && <p className="form-error" role="alert">{debtError}</p>}
                 <button
                   type="submit"
                   className="save-transaction-button"
@@ -954,21 +1013,29 @@ function FinancialIntelligence({
                           type="number"
                           min="0.01"
                           step="0.01"
+                          aria-label={`Payment amount for ${debt.name}`}
                           placeholder="Payment amount (Rs.)"
                           value={paymentAmount}
-                          onChange={(e) => setPaymentAmount(e.target.value)}
+                          disabled={payingDebtBusy}
+                          onChange={(e) => {
+                            debtPayIdemRef.current = { signature: '', key: '' }
+                            setPaymentAmount(e.target.value)
+                          }}
                         />
                         <button
                           type="button"
                           className="notification-action-btn"
+                          disabled={payingDebtBusy}
                           onClick={() => handleRecordDebtPayment(debt)}
                         >
-                          Confirm
+                          {payingDebtBusy ? 'Recording...' : 'Confirm'}
                         </button>
                         <button
                           type="button"
                           className="notification-action-btn dismiss"
+                          disabled={payingDebtBusy}
                           onClick={() => {
+                            debtPayIdemRef.current = { signature: '', key: '' }
                             setPayingDebtId(null)
                             setPaymentAmount('')
                           }}

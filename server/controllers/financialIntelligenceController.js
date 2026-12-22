@@ -249,22 +249,30 @@ export const computeFinancialIntelligence = ({
   if (plainBudgets.length > 0) {
     const monthlyRange = getBudgetPeriodRange('monthly', todayKey);
     const weeklyRange = getBudgetPeriodRange('weekly', todayKey);
+    const expenseEntries = [];
+    for (const tx of plainTx) {
+      if (tx.type !== 'expense') continue;
+      const dateKey = getColomboDateKey(tx.date);
+      if (!dateKey) continue;
+      expenseEntries.push({
+        dateKey,
+        categoryKey: (tx.category || '').trim().toLowerCase(),
+        amount: Number(tx.amount) || 0,
+      });
+    }
 
     for (const b of plainBudgets) {
       const range = b.period === 'weekly' ? weeklyRange : monthlyRange;
+      const budgetCatKey = (b.category || '').trim().toLowerCase();
       const spent = roundCurrency(
-        plainTx.reduce((sum, tx) => {
-          if (tx.type !== 'expense' || !isDateInBudgetRange(tx.date, range)) {
+        expenseEntries.reduce((sum, entry) => {
+          if (entry.dateKey < range.startKey || entry.dateKey > range.endKey) {
             return sum;
           }
-          if (
-            b.scope === 'category' &&
-            (tx.category || '').trim().toLowerCase() !==
-              (b.category || '').trim().toLowerCase()
-          ) {
+          if (b.scope === 'category' && entry.categoryKey !== budgetCatKey) {
             return sum;
           }
-          return sum + (Number(tx.amount) || 0);
+          return sum + entry.amount;
         }, 0)
       );
       if (spent <= roundCurrency(Number(b.amount || 0))) withinLimitCount += 1;

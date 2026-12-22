@@ -66,7 +66,7 @@ export const runProcessDueRecurringTransactions = async (
       await RecurringTransaction.findOneAndUpdate(
         { _id: rule._id, user: userId, status: 'active', nextRunDate: null },
         { $set: { status: 'completed', nextRunDate: null } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       continue;
     }
@@ -81,7 +81,7 @@ export const runProcessDueRecurringTransactions = async (
           nextRunDate: rule.nextRunDate,
         },
         { $set: { status: 'completed', nextRunDate: null } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       continue;
     }
@@ -229,7 +229,7 @@ export const runProcessDueRecurringTransactions = async (
           nextRunDate: rule.nextRunDate,
         },
         updatePayload,
-        { new: true }
+        { returnDocument: 'after' }
       );
 
       // If another concurrent sync already advanced nextRunDate (or the rule was paused/cancelled
@@ -239,7 +239,7 @@ export const runProcessDueRecurringTransactions = async (
         await RecurringTransaction.findOneAndUpdate(
           { _id: rule._id, user: userId },
           { $inc: { occurrenceCount: generatedForRule } },
-          { new: true }
+          { returnDocument: 'after' }
         );
       }
     }

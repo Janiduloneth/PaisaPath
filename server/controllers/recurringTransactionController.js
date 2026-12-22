@@ -92,10 +92,11 @@ export const createRecurringTransaction = async (req, res) => {
       return res.status(400).json({ success: false, message: parsedName.error });
     }
 
-    const parsedAmount = parsePositiveAmount(amount, 'Amount');
+    const parsedAmount = parsePositiveAmount(amount, 'Amount', { min: 0.01 });
     if (parsedAmount.error) {
       return res.status(400).json({ success: false, message: parsedAmount.error });
     }
+    parsedAmount.value = roundCurrency(parsedAmount.value);
 
     const parsedCategory = parseRequiredString(category, 'Category', {
       minLength: 1,
@@ -336,11 +337,13 @@ export const updateRecurringTransaction = async (req, res) => {
     }
 
     if (hasOwn(req.body, 'amount')) {
-      const parsed = parsePositiveAmount(req.body.amount, 'Amount');
+      const parsed = parsePositiveAmount(req.body.amount, 'Amount', {
+        min: 0.01,
+      });
       if (parsed.error) {
         return res.status(400).json({ success: false, message: parsed.error });
       }
-      updateFields.amount = parsed.value;
+      updateFields.amount = roundCurrency(parsed.value);
     }
 
     if (hasOwn(req.body, 'category')) {
@@ -466,15 +469,15 @@ export const updateRecurringTransaction = async (req, res) => {
     }
 
     const updated = await RecurringTransaction.findOneAndUpdate(
-      { _id: req.params.id, user: req.user._id },
+      { _id: req.params.id, user: req.user._id, status: { $ne: 'cancelled' } },
       { $set: updateFields },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updated) {
-      return res.status(404).json({
+      return res.status(409).json({
         success: false,
-        message: 'Recurring transaction not found.',
+        message: 'Recurring schedule status changed concurrently or was cancelled.',
       });
     }
 
@@ -499,6 +502,13 @@ export const updateRecurringTransaction = async (req, res) => {
     });
   } catch (error) {
     console.error('UPDATE RECURRING TRANSACTION ERROR:', sanitizeLogMessage(error));
+
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid recurring transaction data.',
+      });
+    }
 
     return res.status(500).json({
       success: false,
@@ -539,7 +549,7 @@ export const pauseRecurringTransaction = async (req, res) => {
     const updated = await RecurringTransaction.findOneAndUpdate(
       { _id: req.params.id, user: req.user._id, status: 'active' },
       { $set: { status: 'paused' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updated) {
@@ -627,7 +637,7 @@ export const resumeRecurringTransaction = async (req, res) => {
           nextRunDate,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updated) {
@@ -709,7 +719,7 @@ export const cancelRecurringTransaction = async (req, res) => {
           nextRunDate: null,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updated) {

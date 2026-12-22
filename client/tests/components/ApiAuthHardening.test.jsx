@@ -4,6 +4,8 @@ import {
   getToken,
   addMoneyToSavingsGoal,
   changeUserPassword,
+  loginUser,
+  payBill,
 } from '../../src/api/api'
 
 describe('Client API 401 Session Revocation, Timeout & Atomic Deposit Hardening', () => {
@@ -147,5 +149,47 @@ describe('Client API 401 Session Revocation, Timeout & Atomic Deposit Hardening'
     } finally {
       window.removeEventListener('paisaPath:unauthorized', handler)
     }
+  })
+
+  it('preserves HTTP status, duplicate, and Retry-After metadata and never revokes session on public login 401', async () => {
+    localStorage.setItem('paisaPathToken', 'stale-token')
+
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      status: 401,
+      ok: false,
+      headers: new Headers(),
+      json: async () => ({
+        success: false,
+        message: 'Invalid email or password.',
+      }),
+    })
+
+    await expect(
+      loginUser({ email: 'alice@example.com', password: 'WrongPassword1!' })
+    ).rejects.toMatchObject({
+      message: 'Invalid email or password.',
+      status: 401,
+    })
+    expect(getToken()).toBe('stale-token')
+
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      status: 409,
+      ok: false,
+      headers: new Headers({ 'Retry-After': '30' }),
+      json: async () => ({
+        success: false,
+        duplicate: true,
+        message: 'This billing cycle has already been updated.',
+      }),
+    })
+
+    await expect(
+      payBill('bill-1', true, { expectedDueDate: '2026-12-20', idempotencyKey: 'k1' })
+    ).rejects.toMatchObject({
+      message: 'This billing cycle has already been updated.',
+      status: 409,
+      duplicate: true,
+      retryAfter: '30',
+    })
   })
 })

@@ -107,11 +107,13 @@ export const createSavingsPlan = async (req, res) => {
 
     const parsedAmount = parsePositiveAmount(
       contributionAmount,
-      'Contribution amount'
+      'Contribution amount',
+      { min: 0.01 }
     );
     if (parsedAmount.error) {
       return res.status(400).json({ success: false, message: parsedAmount.error });
     }
+    parsedAmount.value = roundCurrency(parsedAmount.value);
 
     const parsedFrequency = parseRecurringFrequency(frequency || 'monthly');
     if (parsedFrequency.error) {
@@ -177,6 +179,13 @@ export const createSavingsPlan = async (req, res) => {
     });
   } catch (error) {
     console.error('CREATE SAVINGS PLAN ERROR:', sanitizeLogMessage(error));
+
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid savings plan data.',
+      });
+    }
 
     return res.status(500).json({
       success: false,
@@ -261,12 +270,13 @@ export const updateSavingsPlan = async (req, res) => {
     if (hasOwn(req.body, 'contributionAmount')) {
       const parsed = parsePositiveAmount(
         req.body.contributionAmount,
-        'Contribution amount'
+        'Contribution amount',
+        { min: 0.01 }
       );
       if (parsed.error) {
         return res.status(400).json({ success: false, message: parsed.error });
       }
-      updateFields.contributionAmount = parsed.value;
+      updateFields.contributionAmount = roundCurrency(parsed.value);
     }
 
     if (hasOwn(req.body, 'frequency')) {
@@ -372,15 +382,15 @@ export const updateSavingsPlan = async (req, res) => {
     }
 
     const updated = await SavingsPlan.findOneAndUpdate(
-      { _id: req.params.id, user: req.user._id },
+      { _id: req.params.id, user: req.user._id, status: { $ne: 'cancelled' } },
       { $set: updateFields },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updated) {
-      return res.status(404).json({
+      return res.status(409).json({
         success: false,
-        message: 'Savings plan not found.',
+        message: 'Savings plan status changed concurrently or was cancelled.',
       });
     }
 
@@ -401,6 +411,13 @@ export const updateSavingsPlan = async (req, res) => {
     });
   } catch (error) {
     console.error('UPDATE SAVINGS PLAN ERROR:', sanitizeLogMessage(error));
+
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid savings plan data.',
+      });
+    }
 
     return res.status(500).json({
       success: false,
@@ -441,7 +458,7 @@ export const pauseSavingsPlan = async (req, res) => {
     const updated = await SavingsPlan.findOneAndUpdate(
       { _id: req.params.id, user: req.user._id, status: 'active' },
       { $set: { status: 'paused' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updated) {
@@ -525,7 +542,7 @@ export const resumeSavingsPlan = async (req, res) => {
           nextContributionDate: nextDate,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updated) {
@@ -582,7 +599,9 @@ export const recordPlanContribution = async (req, res) => {
     const contributionKey = idempotencyKey ? `idem:${idempotencyKey}` : null;
 
     if (req.body?.amount !== undefined) {
-      const preCheck = parsePositiveAmount(req.body.amount, 'Contribution amount');
+      const preCheck = parsePositiveAmount(req.body.amount, 'Contribution amount', {
+        min: 0.01,
+      });
       if (preCheck.error) {
         return res.status(400).json({
           success: false,
@@ -607,10 +626,10 @@ export const recordPlanContribution = async (req, res) => {
     const { result, atomic, executionMode } = await runInMongoTransaction(
       async (session) => {
         const findOpts = session ? { session } : undefined;
-        const updateOpts = session ? { new: true, session } : { new: true };
+        const updateOpts = session ? { returnDocument: 'after', session } : { returnDocument: 'after' };
         const goalUpdateOpts = session
-          ? { new: true, runValidators: true, session }
-          : { new: true, runValidators: true };
+          ? { returnDocument: 'after', runValidators: true, session }
+          : { returnDocument: 'after', runValidators: true };
 
         if (contributionKey && recordTransaction && canQueryTx) {
           const existingTx = await Transaction.findOne(
@@ -667,12 +686,22 @@ export const recordPlanContribution = async (req, res) => {
 
         const requestedValue =
           req.body?.amount !== undefined
-            ? parsePositiveAmount(req.body.amount, 'Contribution amount').value
-            : Number(plan.contributionAmount);
+            ? roundCurrency(
+                parsePositiveAmount(req.body.amount, 'Contribution amount', {
+                  min: 0.01,
+                }).value
+              )
+            : roundCurrency(Number(plan.contributionAmount));
 
         const appliedAmount = roundCurrency(
           Math.min(requestedValue, remainingNeeded)
         );
+        if (appliedAmount < 0.01) {
+          throw new HttpAbortError(
+            400,
+            'Contribution amount must be at least 0.01 after rounding.'
+          );
+        }
         const newSavedAmount = roundCurrency(
           Number(goal.savedAmount || 0) + appliedAmount
         );
@@ -690,12 +719,13 @@ export const recordPlanContribution = async (req, res) => {
             : null;
         const originalContributionsCount = Number(plan.contributionsCount) || 0;
 
-        // 1. Update SavingsGoal with optimistic savedAmount guard
+        // 1. Update SavingsGoal with optimistic savedAmount + targetAmount guard
         const updatedGoal = await SavingsGoal.findOneAndUpdate(
           {
             _id: goal._id,
             user: req.user._id,
             savedAmount: goal.savedAmount,
+            targetAmount: goal.targetAmount,
           },
           { $set: { savedAmount: newSavedAmount } },
           goalUpdateOpts
@@ -772,7 +802,7 @@ export const recordPlanContribution = async (req, res) => {
                   savedAmount: newSavedAmount,
                 },
                 { $set: { savedAmount: goal.savedAmount } },
-                { new: true }
+                { returnDocument: 'after' }
               );
               if (!rolledBackGoal) {
                 console.warn(

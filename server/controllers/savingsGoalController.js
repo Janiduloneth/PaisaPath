@@ -422,7 +422,7 @@ export const updateSavingsGoal = async (req, res) => {
       },
       { $set: updateFields },
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       }
     );
@@ -479,7 +479,9 @@ export const addMoneyToSavingsGoal = async (req, res) => {
       });
     }
 
-    const parsedAmount = parsePositiveAmount(req.body.amount, 'Deposit amount');
+    const parsedAmount = parsePositiveAmount(req.body.amount, 'Deposit amount', {
+      min: 0.01,
+    });
     if (parsedAmount.error) {
       return res.status(400).json({
         success: false,
@@ -487,12 +489,18 @@ export const addMoneyToSavingsGoal = async (req, res) => {
       });
     }
     const depositAmount = roundCurrency(parsedAmount.value);
+    if (depositAmount < 0.01) {
+      return res.status(400).json({
+        success: false,
+        message: 'Deposit amount must be at least 0.01.',
+      });
+    }
 
     const applyDeposit = async (session) => {
       const findOpts = session ? { session } : undefined;
       const updateOpts = session
-        ? { new: true, runValidators: true, session }
-        : { new: true, runValidators: true };
+        ? { returnDocument: 'after', runValidators: true, session }
+        : { returnDocument: 'after', runValidators: true };
 
       const existing = await SavingsGoal.findOne(
         { _id: req.params.id, user: req.user._id },

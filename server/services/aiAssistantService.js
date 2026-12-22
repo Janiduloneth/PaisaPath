@@ -81,22 +81,30 @@ export const analyzeSpendingPatterns = (transactions = [], todayKey = getColombo
     }
   }
 
-  // Month-over-month category spikes using Asia/Colombo month keys
+  // Month-over-month category spikes using Asia/Colombo month keys (case-insensitive categories)
   const currentMonthKey = todayKey.slice(0, 7);
   const monthlyCategoryTotals = new Map();
+  const monthlyCategoryLabels = new Map();
 
   for (const tx of expenses) {
     const dateKey = getColomboDateKey(tx.date);
     const monthKey = dateKey ? dateKey.slice(0, 7) : '';
     if (!monthKey) continue;
-    const cat = (tx.category || 'Other').trim() || 'Other';
-    if (!monthlyCategoryTotals.has(cat)) monthlyCategoryTotals.set(cat, new Map());
-    const catMonths = monthlyCategoryTotals.get(cat);
+    const rawCat = (tx.category || 'Other').trim() || 'Other';
+    const catKey = rawCat.toLowerCase();
+    if (!monthlyCategoryLabels.has(catKey)) {
+      monthlyCategoryLabels.set(catKey, rawCat);
+    }
+    if (!monthlyCategoryTotals.has(catKey)) {
+      monthlyCategoryTotals.set(catKey, new Map());
+    }
+    const catMonths = monthlyCategoryTotals.get(catKey);
     catMonths.set(monthKey, (catMonths.get(monthKey) || 0) + Number(tx.amount));
   }
 
   const categorySpikes = [];
-  for (const [category, monthMap] of monthlyCategoryTotals.entries()) {
+  for (const [catKey, monthMap] of monthlyCategoryTotals.entries()) {
+    const category = monthlyCategoryLabels.get(catKey) || catKey;
     const currentTotal = monthMap.get(currentMonthKey) || 0;
     const priorTotals = Array.from(monthMap.entries())
       .filter(([m]) => m < currentMonthKey)
@@ -142,28 +150,34 @@ export const buildPersonalizedRecommendations = ({
   const recommendations = [];
 
   const monthlyRange = getBudgetPeriodRange('monthly', todayKey);
+  const weeklyRange = getBudgetPeriodRange('weekly', todayKey);
   const plainTx = transactions.map(toPlain);
+  const expenseEntries = [];
+  for (const tx of plainTx) {
+    if (tx.type !== 'expense') continue;
+    const dateKey = getColomboDateKey(tx.date);
+    if (!dateKey) continue;
+    expenseEntries.push({
+      dateKey,
+      categoryKey: (tx.category || '').trim().toLowerCase(),
+      amount: Number(tx.amount) || 0,
+    });
+  }
 
-  // 1. Over-budget check
+  // 1. Over-budget check (precomputed dateKeys avoid O(B * T) formatter allocations)
   const plainBudgets = budgets.map(toPlain);
   for (const budget of plainBudgets) {
-    const range =
-      budget.period === 'weekly'
-        ? getBudgetPeriodRange('weekly', todayKey)
-        : monthlyRange;
+    const range = budget.period === 'weekly' ? weeklyRange : monthlyRange;
+    const budgetCatKey = (budget.category || '').trim().toLowerCase();
     const spent = roundCurrency(
-      plainTx.reduce((sum, tx) => {
-        if (tx.type !== 'expense' || !isDateInBudgetRange(tx.date, range)) {
+      expenseEntries.reduce((sum, entry) => {
+        if (entry.dateKey < range.startKey || entry.dateKey > range.endKey) {
           return sum;
         }
-        if (
-          budget.scope === 'category' &&
-          (tx.category || '').trim().toLowerCase() !==
-            (budget.category || '').trim().toLowerCase()
-        ) {
+        if (budget.scope === 'category' && entry.categoryKey !== budgetCatKey) {
           return sum;
         }
-        return sum + (Number(tx.amount) || 0);
+        return sum + entry.amount;
       }, 0)
     );
 
@@ -199,12 +213,18 @@ export const buildPersonalizedRecommendations = ({
     });
   }
 
-  // 3. High-APR debt priority
+  // 3. High-APR debt priority (respect dismissedSet before picking top eligible debt)
   const activeDebts = debts
     .map(toPlain)
-    .filter((d) => d.status === 'active' && Number(d.principalBalance) > 0)
+    .filter(
+      (d) =>
+        d.status === 'active' &&
+        Number(d.principalBalance) > 0 &&
+        Number(d.interestRate) >= 15 &&
+        !dismissedSet.has(`high-apr-debt-${String(d._id)}`)
+    )
     .sort((a, b) => Number(b.interestRate) - Number(a.interestRate));
-  if (activeDebts.length > 0 && Number(activeDebts[0].interestRate) >= 15) {
+  if (activeDebts.length > 0) {
     const topDebt = activeDebts[0];
     recommendations.push({
       id: `high-apr-debt-${String(topDebt._id)}`,
@@ -215,10 +235,11 @@ export const buildPersonalizedRecommendations = ({
     });
   }
 
-  // 4. Savings goal close to completion (>= 75%)
+  // 4. Savings goal close to completion (>= 75%, respecting dismissedSet before selecting)
   const almostDoneGoal = goals
     .map(toPlain)
     .find((g) => {
+      if (dismissedSet.has(`goal-near-complete-${String(g._id)}`)) return false;
       const target = Number(g.targetAmount) || 0;
       const saved = Number(g.savedAmount) || 0;
       return target > 0 && saved < target && (saved / target) * 100 >= 75;
@@ -439,19 +460,28 @@ export const answerFinancialQuery = ({
       };
     }
 
+    const expenseEntries = [];
+    for (const tx of plainTx) {
+      if (tx.type !== 'expense') continue;
+      const dateKey = getColomboDateKey(tx.date);
+      if (!dateKey) continue;
+      expenseEntries.push({
+        dateKey,
+        categoryKey: (tx.category || '').trim().toLowerCase(),
+        amount: Number(tx.amount) || 0,
+      });
+    }
+
     const lines = plainBudgets.map((b) => {
       const r = b.period === 'weekly' ? weeklyRange : monthlyRange;
+      const budgetCatKey = (b.category || '').trim().toLowerCase();
       const spent = roundCurrency(
-        plainTx.reduce((s, tx) => {
-          if (tx.type !== 'expense' || !isDateInBudgetRange(tx.date, r)) return s;
-          if (
-            b.scope === 'category' &&
-            (tx.category || '').trim().toLowerCase() !==
-              (b.category || '').trim().toLowerCase()
-          ) {
+        expenseEntries.reduce((s, entry) => {
+          if (entry.dateKey < r.startKey || entry.dateKey > r.endKey) return s;
+          if (b.scope === 'category' && entry.categoryKey !== budgetCatKey) {
             return s;
           }
-          return s + (Number(tx.amount) || 0);
+          return s + entry.amount;
         }, 0)
       );
       const pct = Number(b.amount) > 0 ? roundPercent((spent / Number(b.amount)) * 100) : 0;

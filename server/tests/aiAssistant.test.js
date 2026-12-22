@@ -193,10 +193,24 @@ describe('Phase 5 PaisaPath AI Assistant & Safety Controls', () => {
       async findOneAndUpdate(query, update) {
         let pref = prefStore.find((p) => matchesUser(p, query));
         if (!pref) {
-          pref = { _id: new mongoose.Types.ObjectId(), ...update.$set };
+          pref = {
+            _id: new mongoose.Types.ObjectId(),
+            user: query.user,
+            dismissedRecommendationIds: [],
+            ...(update.$setOnInsert || {}),
+            ...(update.$set || {}),
+          };
           prefStore.push(pref);
-        } else {
+        } else if (update.$set) {
           Object.assign(pref, update.$set);
+        }
+        if (update.$addToSet?.dismissedRecommendationIds) {
+          const val = update.$addToSet.dismissedRecommendationIds;
+          const list = Array.isArray(pref.dismissedRecommendationIds)
+            ? pref.dismissedRecommendationIds
+            : [];
+          if (!list.includes(val)) list.push(val);
+          pref.dismissedRecommendationIds = list;
         }
         return pref;
       },

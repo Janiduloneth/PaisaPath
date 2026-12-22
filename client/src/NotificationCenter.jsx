@@ -46,11 +46,26 @@ function NotificationCenter({
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const [showPrefs, setShowPrefs] = useState(false)
+  const [prefBusy, setPrefBusy] = useState(false)
+  const [prefError, setPrefError] = useState('')
   const [filter, setFilter] = useState('all')
   const [busyId, setBusyId] = useState(null)
   const [bulkBusy, setBulkBusy] = useState(false)
   const containerRef = useRef(null)
   const triggerRef = useRef(null)
+
+  const handlePrefToggle = async (patch) => {
+    if (!onUpdatePreferences || prefBusy) return
+    setPrefError('')
+    try {
+      setPrefBusy(true)
+      await onUpdatePreferences(patch)
+    } catch (error) {
+      setPrefError(error?.message || 'Failed to update notification preferences.')
+    } finally {
+      setPrefBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (!isOpen) return
@@ -192,6 +207,11 @@ function NotificationCenter({
 
           {showPrefs && onUpdatePreferences && (
             <div className="notification-prefs-panel">
+              {prefError && (
+                <p className="form-error" role="alert">
+                  {prefError}
+                </p>
+              )}
               {!notificationPreferences ? (
                 <p className="muted-text">Loading notification preferences...</p>
               ) : (
@@ -200,8 +220,9 @@ function NotificationCenter({
                     <input
                       type="checkbox"
                       checked={notificationPreferences.budgetAlerts !== false}
+                      disabled={prefBusy}
                       onChange={(e) =>
-                        onUpdatePreferences({
+                        handlePrefToggle({
                           budgetAlerts: e.target.checked,
                         })
                       }
@@ -212,8 +233,9 @@ function NotificationCenter({
                     <input
                       type="checkbox"
                       checked={notificationPreferences.goalMilestones !== false}
+                      disabled={prefBusy}
                       onChange={(e) =>
-                        onUpdatePreferences({
+                        handlePrefToggle({
                           goalMilestones: e.target.checked,
                         })
                       }
@@ -224,8 +246,9 @@ function NotificationCenter({
                     <input
                       type="checkbox"
                       checked={notificationPreferences.billReminders !== false}
+                      disabled={prefBusy}
                       onChange={(e) =>
-                        onUpdatePreferences({
+                        handlePrefToggle({
                           billReminders: e.target.checked,
                         })
                       }

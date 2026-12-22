@@ -54,7 +54,17 @@ Never commit real `.env` files. Configure all production secrets exclusively in 
 | `TRUST_PROXY` | **Yes** (behind proxy) | `1` (or `2` if Cloudflare sits in front of your host proxy) | Ensures `req.ip` reflects real client IP for per-IP rate limiting |
 | `AUTH_RATE_LIMIT_WINDOW_MS` | Optional | `900000` (15 min default) | Auth rate-limit window in milliseconds |
 | `LOGIN_RATE_LIMIT_MAX` | Optional | `10` | Max login requests per IP per window |
+| `LOGIN_EMAIL_RATE_LIMIT_MAX` | Optional | `15` | Max login requests per normalized email per window |
 | `REGISTER_RATE_LIMIT_MAX` | Optional | `5` | Max registration requests per IP per window |
+| `PASSWORD_CHANGE_RATE_LIMIT_MAX` | Optional | `10` | Max password-change requests per user per window |
+| `LOGOUT_ALL_RATE_LIMIT_MAX` | Optional | `10` | Max logout-all requests per user per window |
+| `API_RATE_LIMIT_MAX` | Optional | `600` | Global `/api/*` rate limit per IP per 15-min window |
+| `ANALYTICS_RATE_LIMIT_MAX` | Optional | `60` | Per-user rate limit on heavy analytics/notification endpoints |
+| `FINANCIAL_MUTATION_RATE_LIMIT_MAX` | Optional | `60` | Per-user rate limit on critical financial mutations |
+| `AI_RATE_LIMIT_MAX` | Optional | `60` | Per-user rate limit on `/api/ai/*` endpoints |
+| `JWT_REQUIRE_ISS_AUD` | Recommended | `true` | Strictly rejects JWTs lacking `iss`/`aud` claims (enable after any 7-day legacy token window) |
+| `MONGO_MAX_POOL_SIZE` | Optional | `25` (`5–100`) | Bounded MongoDB connection pool ceiling (also `MONGO_MIN_POOL_SIZE`, `MONGO_MAX_IDLE_TIME_MS`, `MONGO_CONNECT_TIMEOUT_MS`, `MONGO_SOCKET_TIMEOUT_MS`) |
+| `ALLOW_STANDALONE_TRANSACTIONS_FALLBACK` | Optional | `false` | Production defaults to refusing non-atomic standalone writes with `503`; keep unset/`false` on Atlas replica sets |
 | `AI_API_KEY` | Optional (reserved) | `replace-with-your-provider-api-key` | Reserved for a future external LLM adapter; **not required today** |
 
 Generate a strong `JWT_SECRET` locally without storing it in Git:
@@ -77,12 +87,12 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 - **CORS (`server/app.js`):** Strict allowlist via `CLIENT_URL`; strips `*`, fails closed (`[]`) in `NODE_ENV=production` if `CLIENT_URL` is missing, rejects disallowed origins with `403` JSON (`CORS_NOT_ALLOWED`).
 - **HTTPS & Security Headers (`server/app.js`):**
   - `x-powered-by` disabled.
-  - Sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Resource-Policy: same-site`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`.
+  - Sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Resource-Policy: same-site`, `Cross-Origin-Opener-Policy: same-origin`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`.
   - Sends `Strict-Transport-Security: max-age=31536000; includeSubDomains` when `NODE_ENV=production`.
   - Edge TLS / HTTP→HTTPS redirect must be enforced by the hosting platform or reverse proxy.
 - **Trust Proxy (`server/server.js`, `server/app.js`):** `parseTrustProxy(process.env.TRUST_PROXY)` safely accepts hop counts `1`–`10` (or `true` → `1`) and defaults to `false`.
 - **Health & Readiness Endpoints (`server/app.js`):**
-  - `GET /api/health` — Liveness probe (`200`), reports `{ success, status, ready, service, uptimeSeconds, database, timeZone: 'Asia/Colombo' }`.
+  - `GET /api/health` — Liveness probe (`200`), reports `{ success, status, ready, service, uptimeSeconds, database, transactionsSupported, timeZone: 'Asia/Colombo' }`.
   - `GET /api/health/ready` — Readiness probe (`200` when MongoDB `readyState === 1`, `503` otherwise). Configure load balancers and uptime monitors on `/api/health/ready`.
 - **Graceful Shutdown & DB Error Handling (`server/server.js`, `server/config/db.js`, `server/middleware/errorMiddleware.js`):**
   - Handles `SIGINT`/`SIGTERM` by closing the HTTP server and MongoDB connection cleanly (10s failsafe timeout).

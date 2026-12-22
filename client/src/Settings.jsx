@@ -33,6 +33,32 @@ function Settings({
   }
   const preferredCurrency = preferences?.preferredCurrency || 'LKR'
   const dashboardSections = preferences?.dashboardSections || []
+  const savedReminderDays = notifPrefs.defaultReminderDaysBefore ?? 3
+  const [reminderDaysDraft, setReminderDaysDraft] = useState(null)
+  const displayedReminderDays =
+    reminderDaysDraft !== null ? reminderDaysDraft : String(savedReminderDays)
+
+  const commitReminderDays = async () => {
+    const trimmed = displayedReminderDays.trim()
+    if (trimmed === '') {
+      setReminderDaysDraft(null)
+      return
+    }
+    const days = Number(trimmed)
+    if (!Number.isInteger(days) || days < 0 || days > 30) {
+      setPrefError('Default reminder lead days must be a whole number between 0 and 30.')
+      return
+    }
+    if (days === savedReminderDays) {
+      setReminderDaysDraft(null)
+      return
+    }
+    await handleSavePreference(
+      { notificationPreferences: { defaultReminderDaysBefore: days } },
+      `Default reminder lead time updated to ${days} day${days === 1 ? '' : 's'}.`
+    )
+    setReminderDaysDraft(null)
+  }
 
   const handlePasswordSubmit = async (event) => {
     event.preventDefault()
@@ -227,7 +253,7 @@ function Settings({
           <div className="settings-subcard">
             <h3>Preferred Currency</h3>
             <p className="muted-text">
-              Saved to your profile for multi-currency accounts, preferences, and zero-decimal currencies like JPY.
+              Sets your default currency for new multi-currency accounts and holdings (supports zero-decimal currencies like JPY; core transaction ledgers remain LKR-denominated).
             </p>
             <div className="form-group" style={{ marginTop: '12px' }}>
               <label htmlFor="settings-currency">Primary Currency</label>
@@ -303,23 +329,40 @@ function Settings({
                 <label htmlFor="settings-reminder-days">
                   Default Reminder Lead Days (0–30)
                 </label>
-                <input
-                  id="settings-reminder-days"
-                  type="number"
-                  min="0"
-                  max="30"
-                  step="1"
-                  value={notifPrefs.defaultReminderDaysBefore ?? 3}
-                  disabled={prefSaving}
-                  onChange={(e) => {
-                    const days = Number(e.target.value)
-                    if (Number.isInteger(days) && days >= 0 && days <= 30) {
-                      handleSavePreference({
-                        notificationPreferences: { defaultReminderDaysBefore: days },
-                      })
+                <div className="debt-payment-row" style={{ marginTop: '4px' }}>
+                  <input
+                    id="settings-reminder-days"
+                    type="number"
+                    min="0"
+                    max="30"
+                    step="1"
+                    value={displayedReminderDays}
+                    disabled={prefSaving}
+                    onChange={(e) => {
+                      setPrefError('')
+                      setReminderDaysDraft(e.target.value)
+                    }}
+                    onBlur={commitReminderDays}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        commitReminderDays()
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="notification-action-btn"
+                    disabled={
+                      prefSaving ||
+                      displayedReminderDays.trim() === '' ||
+                      Number(displayedReminderDays) === savedReminderDays
                     }
-                  }}
-                />
+                    onClick={commitReminderDays}
+                  >
+                    Save
+                  </button>
+                </div>
               </div>
             </div>
           </div>

@@ -157,7 +157,7 @@ export const markNotificationRead = async (req, res) => {
 
     let isRead = true;
 
-    if (req.body !== undefined && Object.keys(req.body || {}).length > 0) {
+    if (req.body !== undefined) {
       if (!isPlainObject(req.body)) {
         return res.status(400).json({
           success: false,
@@ -192,7 +192,7 @@ export const markNotificationRead = async (req, res) => {
           readAt: isRead ? new Date() : null,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updated) {
@@ -276,7 +276,7 @@ export const dismissNotification = async (req, res) => {
           readAt: now,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!dismissed) {

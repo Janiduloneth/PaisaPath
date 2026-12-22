@@ -12,6 +12,8 @@ export const sanitizeLogMessage = (input) => {
         : String(input || 'Unknown error');
 
   return raw
+    // Strip CR/LF control characters to prevent multi-line log forging
+    .replace(/[\r\n]+/g, ' ')
     // Redact MongoDB URI credentials (mongodb:// or mongodb+srv://)
     .replace(/(mongodb(?:\+srv)?:\/\/)[^\s@]+@/gi, '$1[REDACTED]@')
     // Redact Bearer tokens in Authorization headers or error text

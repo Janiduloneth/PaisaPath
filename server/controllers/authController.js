@@ -86,6 +86,14 @@ export const registerUser = async (req, res) => {
       });
     }
 
+    if (!process.env.JWT_SECRET) {
+      console.error('Authentication configuration error: JWT_SECRET is missing.');
+      return res.status(500).json({
+        success: false,
+        message: 'Authentication service is not configured.',
+      });
+    }
+
     // Check existing user
     const existingUser = await User.findOne({
       email: parsedEmail.value,
@@ -173,6 +181,14 @@ export const loginUser = async (req, res) => {
       return res.status(401).json({
         success: false,
         message: 'Invalid email or password.',
+      });
+    }
+
+    if (!process.env.JWT_SECRET) {
+      console.error('Authentication configuration error: JWT_SECRET is missing.');
+      return res.status(500).json({
+        success: false,
+        message: 'Authentication service is not configured.',
       });
     }
 
@@ -275,8 +291,9 @@ export const changePassword = async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(parsedNew.value, 12);
 
-    const updatedUser = await User.findByIdAndUpdate(
-      user._id,
+    const expectedTokenVersion = Number(req.user.tokenVersion) || 0;
+    const updatedUser = await User.findOneAndUpdate(
+      { _id: user._id, tokenVersion: expectedTokenVersion },
       {
         $set: {
           password: hashedPassword,
@@ -286,13 +303,13 @@ export const changePassword = async (req, res) => {
           tokenVersion: 1,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updatedUser) {
       return res.status(401).json({
         success: false,
-        message: 'User not found. Please login again.',
+        message: 'Session has been revoked. Please login again.',
       });
     }
 
@@ -323,8 +340,7 @@ export const logoutAllSessions = async (req, res) => {
   try {
     await User.findByIdAndUpdate(
       req.user._id,
-      { $inc: { tokenVersion: 1 } },
-      { new: true }
+      { $inc: { tokenVersion: 1 } }
     );
 
     return res.status(200).json({

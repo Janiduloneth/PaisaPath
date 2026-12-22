@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -19,11 +22,44 @@ jobs:
         with:
           node-version: 22
 
+      - name: Check repository for tracked secret files or credentials
+        run: |
+          node -e "
+            const { execSync } = require('child_process');
+            const fs = require('fs');
+            const tracked = execSync('git ls-files', { encoding: 'utf8' }).split('\n').filter(Boolean);
+            const forbidden = tracked.filter((f) => /(^|\/)\.env($|\.)/i.test(f) && !/\.env\.example$/i.test(f));
+            if (forbidden.length) {
+              console.error('Forbidden secret files tracked:', forbidden);
+              process.exit(1);
+            }
+            const secretRe = /(mongodb(?:\+srv)?:\/\/[^:\s\"'<>]+:[^@\s\"'<>]+@|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/;
+            const bad = [];
+            for (const f of tracked) {
+              if (!/\.(js|jsx|mjs|cjs|json|md|yml|yaml|env\.example)$/i.test(f)) continue;
+              const content = fs.readFileSync(f, 'utf8');
+              if (secretRe.test(content) && !content.includes('<username>:<password>') && !content.includes('<db-user>:<db-password>') && !content.includes('[REDACTED]') && !f.includes('tests/')) {
+                bad.push(f);
+              }
+            }
+            if (bad.length) {
+              console.error('Potential secret detected in tracked files:', bad);
+              process.exit(1);
+            }
+            console.log('CI secret hygiene check passed (' + tracked.length + ' tracked files).');
+          "
+
       - name: Install backend dependencies
         run: npm --prefix server ci
 
       - name: Install frontend dependencies
         run: npm --prefix client ci
+
+      - name: Audit backend production dependencies
+        run: npm --prefix server audit --omit=dev --audit-level=high
+
+      - name: Audit frontend dependencies
+        run: npm --prefix client audit --audit-level=high
 
       - name: Backend JS syntax checks
         run: find server -name '*.js' -not -path '*/node_modules/*' -exec node --check {} +

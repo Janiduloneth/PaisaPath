@@ -245,43 +245,52 @@ export const dismissAiRecommendation = async (req, res) => {
       });
     }
 
-    const existing = await execLean(
-      UserPreference.findOne({ user: req.user._id }),
-      'dismissedRecommendationIds'
-    );
-    const currentList = Array.isArray(existing?.dismissedRecommendationIds)
-      ? existing.dismissedRecommendationIds
-      : [];
+    let savedPref = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const existing = await execLean(
+        UserPreference.findOne({ user: req.user._id }),
+        'dismissedRecommendationIds'
+      );
+      const currentList = Array.isArray(existing?.dismissedRecommendationIds)
+        ? existing.dismissedRecommendationIds
+        : [];
 
-    if (
-      !currentList.includes(parsedRecId.value) &&
-      currentList.length >= MAX_DISMISSED_RECOMMENDATIONS
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: 'Maximum dismissed recommendation limit reached.',
-      });
+      if (
+        !currentList.includes(parsedRecId.value) &&
+        currentList.length >= MAX_DISMISSED_RECOMMENDATIONS
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Maximum dismissed recommendation limit reached.',
+        });
+      }
+
+      try {
+        savedPref = await UserPreference.findOneAndUpdate(
+          { user: req.user._id },
+          {
+            $setOnInsert: { user: req.user._id },
+            $addToSet: { dismissedRecommendationIds: parsedRecId.value },
+          },
+          { upsert: true, returnDocument: 'after' }
+        );
+        break;
+      } catch (upsertErr) {
+        if (upsertErr?.code === 11000 && attempt < 2) {
+          continue;
+        }
+        throw upsertErr;
+      }
     }
 
-    const updatedSet = Array.from(
-      new Set([...currentList, parsedRecId.value])
-    ).slice(-MAX_DISMISSED_RECOMMENDATIONS);
-
-    await UserPreference.findOneAndUpdate(
-      { user: req.user._id },
-      {
-        $set: {
-          user: req.user._id,
-          dismissedRecommendationIds: updatedSet,
-        },
-      },
-      { upsert: true, new: true }
-    );
+    const finalCount = Array.isArray(savedPref?.dismissedRecommendationIds)
+      ? savedPref.dismissedRecommendationIds.length
+      : 1;
 
     return res.status(200).json({
       success: true,
       message: 'Recommendation dismissed.',
-      dismissedCount: updatedSet.length,
+      dismissedCount: finalCount,
     });
   } catch (error) {
     console.error('DISMISS RECOMMENDATION ERROR:', sanitizeLogMessage(error));

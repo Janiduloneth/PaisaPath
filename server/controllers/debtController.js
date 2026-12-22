@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import DebtAccount from '../models/DebtAccount.js';
 import Transaction from '../models/Transaction.js';
 import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
+import { safeRefreshTodaySnapshot } from './netWorthController.js';
 import {
   dateKeyToTransactionDate,
   getColomboTodayKey,
@@ -249,11 +250,13 @@ export const createDebtAccount = async (req, res) => {
 
     const parsedBalance = parsePositiveAmount(
       principalBalance,
-      'Principal balance'
+      'Principal balance',
+      { min: 0.01 }
     );
     if (parsedBalance.error) {
       return res.status(400).json({ success: false, message: parsedBalance.error });
     }
+    parsedBalance.value = roundCurrency(parsedBalance.value);
 
     const parsedApr = parseNonNegativeAmount(interestRate ?? 0, 'Interest rate', {
       max: 100,
@@ -318,12 +321,20 @@ export const createDebtAccount = async (req, res) => {
       notes: parsedNotes.value,
     });
 
+    await safeRefreshTodaySnapshot(req.user._id);
+
     return res.status(201).json({
       success: true,
       message: 'Debt account added successfully',
       data: enrichDebt(created, getColomboTodayKey()),
     });
   } catch (error) {
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid debt account data.',
+      });
+    }
     console.error('CREATE DEBT ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
@@ -428,8 +439,9 @@ export const updateDebtAccount = async (req, res) => {
       if (parsed.error) {
         return res.status(400).json({ success: false, message: parsed.error });
       }
-      updateFields.principalBalance = parsed.value;
-      updateFields.status = parsed.value === 0 ? 'paid_off' : 'active';
+      const roundedBalance = roundCurrency(parsed.value);
+      updateFields.principalBalance = roundedBalance;
+      updateFields.status = roundedBalance === 0 ? 'paid_off' : 'active';
     }
 
     if (hasOwn(req.body, 'interestRate')) {
@@ -501,7 +513,7 @@ export const updateDebtAccount = async (req, res) => {
     const updated = await DebtAccount.findOneAndUpdate(
       { _id: req.params.id, user: req.user._id },
       { $set: updateFields },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updated) {
@@ -511,12 +523,20 @@ export const updateDebtAccount = async (req, res) => {
       });
     }
 
+    await safeRefreshTodaySnapshot(req.user._id);
+
     return res.status(200).json({
       success: true,
       message: 'Debt account updated successfully',
       data: enrichDebt(updated, getColomboTodayKey()),
     });
   } catch (error) {
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid debt account data.',
+      });
+    }
     console.error('UPDATE DEBT ERROR:', sanitizeLogMessage(error));
 
     return res.status(500).json({
@@ -543,11 +563,20 @@ export const recordDebtPayment = async (req, res) => {
       });
     }
 
-    const parsedAmount = parsePositiveAmount(req.body.amount, 'Payment amount');
+    const parsedAmount = parsePositiveAmount(req.body.amount, 'Payment amount', {
+      min: 0.01,
+    });
     if (parsedAmount.error) {
       return res.status(400).json({
         success: false,
         message: parsedAmount.error,
+      });
+    }
+    const normalizedPaymentAmount = roundCurrency(parsedAmount.value);
+    if (normalizedPaymentAmount < 0.01) {
+      return res.status(400).json({
+        success: false,
+        message: 'Payment amount must be at least 0.01.',
       });
     }
 
@@ -577,7 +606,7 @@ export const recordDebtPayment = async (req, res) => {
     const { result, atomic, executionMode } = await runInMongoTransaction(
       async (session) => {
         const findOpts = session ? { session } : undefined;
-        const updateOpts = session ? { new: true, session } : { new: true };
+        const updateOpts = session ? { returnDocument: 'after', session } : { returnDocument: 'after' };
 
         if (debtPaymentKey && recordTransaction && canQueryTx) {
           const existingTx = await Transaction.findOne(
@@ -613,7 +642,15 @@ export const recordDebtPayment = async (req, res) => {
           throw new HttpAbortError(400, 'This debt account is already paid off.');
         }
 
-        const applied = roundCurrency(Math.min(parsedAmount.value, currentBalance));
+        const applied = roundCurrency(
+          Math.min(normalizedPaymentAmount, currentBalance)
+        );
+        if (applied < 0.01) {
+          throw new HttpAbortError(
+            400,
+            'Payment amount must be at least 0.01 after rounding.'
+          );
+        }
         const newBalance = roundCurrency(Math.max(0, currentBalance - applied));
 
         const updated = await DebtAccount.findOneAndUpdate(
@@ -671,7 +708,7 @@ export const recordDebtPayment = async (req, res) => {
                       status: debt.status,
                     },
                   },
-                  { new: true }
+                  { returnDocument: 'after' }
                 );
                 if (!rolledBack) {
                   console.warn(
@@ -706,6 +743,8 @@ export const recordDebtPayment = async (req, res) => {
         );
       }
     }
+
+    await safeRefreshTodaySnapshot(req.user._id);
 
     return res.status(200).json({
       success: true,
@@ -774,6 +813,8 @@ export const deleteDebtAccount = async (req, res) => {
         message: 'Debt account not found.',
       });
     }
+
+    await safeRefreshTodaySnapshot(req.user._id);
 
     return res.status(200).json({
       success: true,

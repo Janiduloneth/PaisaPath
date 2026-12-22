@@ -161,6 +161,23 @@ describe('Stage 3A — JWT iss/aud, Atomic tokenVersion, Per-Email Login Throttl
         const found = users.find((u) => String(u._id) === String(id)) || null;
         return { select: async () => found };
       },
+      async findOneAndUpdate(query, update) {
+        updateCalls.push({ id: String(query._id), query, update });
+        const idx = users.findIndex(
+          (u) =>
+            String(u._id) === String(query._id) &&
+            (query.tokenVersion === undefined ||
+              (Number(u.tokenVersion) || 0) === query.tokenVersion)
+        );
+        if (idx === -1) return null;
+        if (update?.$set) Object.assign(users[idx], update.$set);
+        if (update?.$inc) {
+          for (const [k, d] of Object.entries(update.$inc)) {
+            users[idx][k] = (Number(users[idx][k]) || 0) + Number(d);
+          }
+        }
+        return users[idx];
+      },
       async findByIdAndUpdate(id, update) {
         updateCalls.push({ id: String(id), update });
         const idx = users.findIndex((u) => String(u._id) === String(id));

@@ -177,16 +177,27 @@ export const updateUserPreferences = async (req, res) => {
       });
     }
 
-    const saved = await UserPreference.findOneAndUpdate(
-      { user: req.user._id },
-      {
-        $set: {
-          user: req.user._id,
-          ...updateFields,
-        },
-      },
-      { upsert: true, new: true }
-    );
+    let saved = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        saved = await UserPreference.findOneAndUpdate(
+          { user: req.user._id },
+          {
+            $set: {
+              user: req.user._id,
+              ...updateFields,
+            },
+          },
+          { upsert: true, returnDocument: 'after' }
+        );
+        break;
+      } catch (upsertErr) {
+        if (upsertErr?.code === 11000 && attempt < 2) {
+          continue;
+        }
+        throw upsertErr;
+      }
+    }
 
     return res.status(200).json({
       success: true,

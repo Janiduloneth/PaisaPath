@@ -11,6 +11,7 @@ vi.mock('../../src/api/api', () => ({
   updateInvestment: vi.fn(),
   deleteInvestment: vi.fn(),
   updateSavingsGoal: vi.fn(),
+  createIdempotencyKey: (prefix = 'req') => `${prefix}_test_key`,
 }))
 
 import {

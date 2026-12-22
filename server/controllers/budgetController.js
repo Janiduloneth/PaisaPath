@@ -182,13 +182,16 @@ export const createBudget = async (req, res) => {
       });
     }
 
-    const parsedAmount = parsePositiveAmount(amount, 'Budget amount');
+    const parsedAmount = parsePositiveAmount(amount, 'Budget amount', {
+      min: 0.01,
+    });
     if (parsedAmount.error) {
       return res.status(400).json({
         success: false,
         message: parsedAmount.error,
       });
     }
+    parsedAmount.value = roundCurrency(parsedAmount.value);
 
     const categoryKey = buildBudgetCategoryKey(
       parsedScope.value,
@@ -405,7 +408,8 @@ export const updateBudget = async (req, res) => {
     if (hasAmount) {
       const parsedAmount = parsePositiveAmount(
         req.body.amount,
-        'Budget amount'
+        'Budget amount',
+        { min: 0.01 }
       );
       if (parsedAmount.error) {
         return res.status(400).json({
@@ -413,7 +417,7 @@ export const updateBudget = async (req, res) => {
           message: parsedAmount.error,
         });
       }
-      parsedFields.amount = parsedAmount.value;
+      parsedFields.amount = roundCurrency(parsedAmount.value);
     }
 
     const existingBudget = await Budget.findOne({
@@ -504,7 +508,7 @@ export const updateBudget = async (req, res) => {
       },
       { $set: updateFields },
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       }
     );

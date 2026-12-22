@@ -232,13 +232,54 @@ export const syncFinancialRemindersCore = async (
     }
   }
 
-  const existingKeys = new Set(existingReminders.map((n) => n.reminderKey));
-  const remindersToCreate = desiredReminders.filter(
-    (reminder) => !existingKeys.has(reminder.reminderKey)
+  const existingByKey = new Map(
+    existingReminders.map((n) => [n.reminderKey, n])
   );
+  const remindersToCreate = [];
+  const updatesToApply = [];
+
+  for (const reminder of desiredReminders) {
+    const existing = existingByKey.get(reminder.reminderKey);
+    if (!existing) {
+      remindersToCreate.push(reminder);
+    } else if (!existing.isDismissed) {
+      const hasChanged =
+        existing.title !== reminder.title ||
+        existing.message !== reminder.message ||
+        existing.budgetAmount !== reminder.budgetAmount ||
+        existing.spentAmount !== reminder.spentAmount ||
+        existing.remainingAmount !== reminder.remainingAmount ||
+        existing.percentageUsed !== reminder.percentageUsed ||
+        existing.severity !== reminder.severity ||
+        existing.isOverBudget !== reminder.isOverBudget ||
+        existing.budgetCategory !== reminder.budgetCategory;
+
+      if (hasChanged) {
+        updatesToApply.push({
+          filter: {
+            _id: existing._id,
+            user: userId,
+            isDismissed: false,
+          },
+          set: {
+            title: reminder.title,
+            message: reminder.message,
+            budgetAmount: reminder.budgetAmount,
+            spentAmount: reminder.spentAmount,
+            remainingAmount: reminder.remainingAmount,
+            percentageUsed: reminder.percentageUsed,
+            severity: reminder.severity,
+            isOverBudget: reminder.isOverBudget,
+            budgetCategory: reminder.budgetCategory,
+          },
+        });
+      }
+    }
+  }
 
   let removedCount = 0;
   let createdCount = 0;
+  let updatedCount = 0;
 
   if (isModelMethodAvailable(Notification, 'bulkWrite')) {
     const bulkOps = [];
@@ -261,10 +302,19 @@ export const syncFinancialRemindersCore = async (
     for (const reminder of remindersToCreate) {
       bulkOps.push({ insertOne: { document: reminder } });
     }
+    for (const upd of updatesToApply) {
+      bulkOps.push({
+        updateOne: {
+          filter: upd.filter,
+          update: { $set: upd.set },
+        },
+      });
+    }
     if (bulkOps.length > 0) {
       const bulkRes = await executeBulkWriteIgnoreDuplicates(Notification, bulkOps);
       removedCount = bulkRes.deletedCount;
       createdCount = bulkRes.insertedCount;
+      updatedCount = bulkRes.modifiedCount;
     }
   } else {
     if (orphanedIds.length > 0) {
@@ -294,9 +344,22 @@ export const syncFinancialRemindersCore = async (
         }
       }
     }
+
+    if (isModelMethodAvailable(Notification, 'findOneAndUpdate')) {
+      for (const upd of updatesToApply) {
+        const updatedNotif = await Notification.findOneAndUpdate(
+          upd.filter,
+          { $set: upd.set },
+          { returnDocument: 'after' }
+        );
+        if (updatedNotif) {
+          updatedCount += 1;
+        }
+      }
+    }
   }
 
-  return { createdCount, removedCount };
+  return { createdCount, updatedCount, removedCount };
 };
 
 export const syncFinancialRemindersForUser = (

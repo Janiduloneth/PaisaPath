@@ -93,7 +93,7 @@ export const createHolding = async (req, res) => {
     }
 
     const parsedSymbol = parseOptionalString(symbol, 'Symbol', {
-      maxLength: 20,
+      maxLength: 24,
       defaultValue: '',
     });
     if (parsedSymbol.error) {
@@ -111,7 +111,9 @@ export const createHolding = async (req, res) => {
       });
     }
 
-    const parsedQty = parsePositiveAmount(quantity, 'Quantity');
+    const parsedQty = parsePositiveAmount(quantity, 'Quantity', {
+      min: 0.000001,
+    });
     if (parsedQty.error) {
       return res.status(400).json({ success: false, message: parsedQty.error });
     }
@@ -168,6 +170,12 @@ export const createHolding = async (req, res) => {
     });
   } catch (error) {
     console.error('CREATE HOLDING ERROR:', sanitizeLogMessage(error));
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid investment holding data.',
+      });
+    }
     return res.status(500).json({
       success: false,
       message: 'Failed to create investment holding.',
@@ -294,7 +302,9 @@ export const updateHolding = async (req, res) => {
     }
 
     if (hasOwn(req.body, 'quantity')) {
-      const parsed = parsePositiveAmount(req.body.quantity, 'Quantity');
+      const parsed = parsePositiveAmount(req.body.quantity, 'Quantity', {
+        min: 0.000001,
+      });
       if (parsed.error) return res.status(400).json({ success: false, message: parsed.error });
       updateFields.quantity = parsed.value;
     }
@@ -341,7 +351,7 @@ export const updateHolding = async (req, res) => {
     const updated = await InvestmentHolding.findOneAndUpdate(
       { _id: req.params.id, user: req.user._id },
       { $set: updateFields },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updated) {
@@ -355,6 +365,12 @@ export const updateHolding = async (req, res) => {
     });
   } catch (error) {
     console.error('UPDATE HOLDING ERROR:', sanitizeLogMessage(error));
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid investment holding data.',
+      });
+    }
     return res.status(500).json({
       success: false,
       message: 'Failed to update investment holding.',

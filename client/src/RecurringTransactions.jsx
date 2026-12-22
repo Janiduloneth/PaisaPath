@@ -191,6 +191,7 @@ function RecurringTransactions({
 
   const handleRunDueNow = async () => {
     setStatusNotice('')
+    setActionError('')
     try {
       setSyncing(true)
       const res = await processRecurringTransactions()
@@ -199,7 +200,7 @@ function RecurringTransactions({
         await onRefreshAll()
       }
     } catch (error) {
-      setStatusNotice(error.message || 'Failed to process due transactions.')
+      setActionError(error.message || 'Failed to process due transactions.')
     } finally {
       setSyncing(false)
     }
@@ -445,7 +446,7 @@ function RecurringTransactions({
               </div>
             </div>
 
-            {formError && <p className="form-error">{formError}</p>}
+            {formError && <p className="form-error" role="alert">{formError}</p>}
 
             <div className="budget-form-actions">
               <button
@@ -499,7 +500,7 @@ function RecurringTransactions({
           </div>
         </div>
 
-        {loadError && <p className="form-error">{loadError}</p>}
+        {loadError && <p className="form-error" role="alert">{loadError}</p>}
 
         {loading ? (
           <p className="muted-text">Loading recurring schedules...</p>

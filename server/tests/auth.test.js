@@ -69,6 +69,24 @@ describe('Authentication & JWT Protected Route Access', () => {
         users.push(created);
         return created;
       },
+      async findOneAndUpdate(query, update) {
+        const idx = users.findIndex(
+          (u) =>
+            String(u._id) === String(query._id) &&
+            (query.tokenVersion === undefined ||
+              (Number(u.tokenVersion) || 0) === query.tokenVersion)
+        );
+        if (idx === -1) return null;
+        if (update?.$set) {
+          users[idx] = { ...users[idx], ...update.$set };
+        }
+        if (update?.$inc) {
+          for (const [k, delta] of Object.entries(update.$inc)) {
+            users[idx][k] = (Number(users[idx][k]) || 0) + Number(delta);
+          }
+        }
+        return users[idx];
+      },
       async findByIdAndUpdate(id, update) {
         const idx = users.findIndex((u) => String(u._id) === String(id));
         if (idx === -1) return null;

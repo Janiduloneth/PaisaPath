@@ -4,7 +4,7 @@ import DebtAccount from '../models/DebtAccount.js';
 import { getColomboTodayKey } from '../utils/recurringDateUtils.js';
 import { roundCurrency } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
-import { execLean } from '../utils/queryHelpers.js';
+import { execLean, isModelMethodAvailable } from '../utils/queryHelpers.js';
 import { createPerUserSyncCoordinator } from '../utils/syncCoordinator.js';
 import {
   isPlainObject,
@@ -110,7 +110,7 @@ const runUpsertTodaySnapshot = async (userId) => {
             estimatedAssets: summary.estimatedAssets,
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
 
       return summary;
@@ -128,6 +128,27 @@ const runUpsertTodaySnapshot = async (userId) => {
 
 export const upsertTodaySnapshot = (userId) =>
   netWorthSnapshotCoordinator.run(userId, [userId], runUpsertTodaySnapshot);
+
+export const safeRefreshTodaySnapshot = async (userId) => {
+  if (
+    !userId ||
+    !isModelMethodAvailable(NetWorthSnapshot, 'findOneAndUpdate') ||
+    !isModelMethodAvailable(NetWorthItem, 'find') ||
+    !isModelMethodAvailable(DebtAccount, 'find')
+  ) {
+    return null;
+  }
+
+  try {
+    return await upsertTodaySnapshot(userId);
+  } catch (snapshotError) {
+    console.error(
+      'NET WORTH SNAPSHOT REFRESH ERROR:',
+      sanitizeLogMessage(snapshotError)
+    );
+    return null;
+  }
+};
 
 // GET /api/net-worth
 export const getNetWorthOverview = async (req, res) => {
@@ -392,7 +413,7 @@ export const updateNetWorthItem = async (req, res) => {
     const updated = await NetWorthItem.findOneAndUpdate(
       { _id: req.params.id, user: req.user._id },
       { $set: updateFields },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updated) {

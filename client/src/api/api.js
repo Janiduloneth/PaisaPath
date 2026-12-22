@@ -7,6 +7,11 @@ const API_URL = (
 // AUTHENTICATION
 // ======================================
 
+export const createIdempotencyKey = (prefix = 'req') =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? `${prefix}_${crypto.randomUUID()}`
+    : `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
 // Get saved authentication token
 export const getToken = () => {
   return localStorage.getItem('paisaPathToken');
@@ -103,9 +108,13 @@ const apiRequest = async (endpoint, options = {}) => {
   }
 
   // Handle HTTP 401 carefully before normal response parsing:
+  // - Never clear session on public auth endpoints (/api/auth/login, /api/auth/register)
   // - Preserve the active JWT for structured validation errors like INVALID_CURRENT_PASSWORD
   // - Revoke local session state on genuine expired/revoked tokens AND non-JSON gateway 401s
-  if (response.status === 401 && token) {
+  const isPublicAuthEndpoint =
+    endpoint === '/api/auth/login' || endpoint === '/api/auth/register';
+
+  if (response.status === 401 && token && !isPublicAuthEndpoint) {
     let errorData = null;
     try {
       errorData = await response.json();
@@ -114,13 +123,18 @@ const apiRequest = async (endpoint, options = {}) => {
     }
 
     if (errorData?.code === 'INVALID_CURRENT_PASSWORD') {
-      throw new Error(errorData.message || 'Current password is incorrect.');
+      const err = new Error(errorData.message || 'Current password is incorrect.');
+      err.status = 401;
+      err.code = errorData.code;
+      throw err;
     }
 
     logout();
     window.dispatchEvent(new Event('paisaPath:unauthorized'));
 
-    throw new Error('Your session has expired. Please log in again.');
+    const err = new Error('Your session has expired. Please log in again.');
+    err.status = 401;
+    throw err;
   }
 
   if (response.status === 204) {
@@ -132,11 +146,23 @@ const apiRequest = async (endpoint, options = {}) => {
   try {
     data = await response.json();
   } catch {
-    throw new Error('The server returned an invalid response.');
+    const err = new Error(
+      response.ok
+        ? 'The server returned an invalid response.'
+        : `Server request failed (HTTP ${response.status}).`
+    );
+    err.status = response.status;
+    err.retryAfter = response.headers?.get?.('Retry-After') || null;
+    throw err;
   }
 
   if (!response.ok || data.success === false) {
-    throw new Error(data.message || 'Something went wrong.');
+    const err = new Error(data.message || 'Something went wrong.');
+    err.status = response.status;
+    err.code = data.code || null;
+    err.duplicate = Boolean(data.duplicate);
+    err.retryAfter = response.headers?.get?.('Retry-After') || null;
+    throw err;
   }
 
   return data;
@@ -534,14 +560,17 @@ export const updateBill = async (id, bill) => {
 
 export const payBill = async (id, recordTransaction = true, options = {}) => {
   const payload = { recordTransaction };
+  const headers = {};
   if (options?.expectedDueDate) {
     payload.expectedDueDate = options.expectedDueDate;
   }
-  if (options?.idempotencyKey) {
+  if (options?.idempotencyKey && recordTransaction !== false) {
     payload.idempotencyKey = options.idempotencyKey;
+    headers['Idempotency-Key'] = options.idempotencyKey;
   }
   return await apiRequest(`/api/bills/${id}/pay`, {
     method: 'PATCH',
+    headers,
     body: JSON.stringify(payload),
   });
 };
@@ -607,14 +636,21 @@ export const resumeSavingsPlan = async (id) => {
 
 export const recordSavingsPlanContribution = async (
   id,
-  { amount, recordTransaction = true } = {}
+  { amount, recordTransaction = true, idempotencyKey } = {}
 ) => {
+  const headers = {};
+  const payload = {
+    ...(amount !== undefined ? { amount } : {}),
+    recordTransaction,
+  };
+  if (idempotencyKey && recordTransaction !== false) {
+    payload.idempotencyKey = idempotencyKey;
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
   return await apiRequest(`/api/savings-plans/${id}/record-contribution`, {
     method: 'POST',
-    body: JSON.stringify({
-      ...(amount !== undefined ? { amount } : {}),
-      recordTransaction,
-    }),
+    headers,
+    body: JSON.stringify(payload),
   });
 };
 
@@ -677,11 +713,18 @@ export const updateDebtAccount = async (id, debt) => {
 
 export const recordDebtPayment = async (
   id,
-  { amount, recordTransaction = true }
+  { amount, recordTransaction = true, idempotencyKey }
 ) => {
+  const headers = {};
+  const payload = { amount, recordTransaction };
+  if (idempotencyKey && recordTransaction !== false) {
+    payload.idempotencyKey = idempotencyKey;
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
   return await apiRequest(`/api/debts/${id}/payment`, {
     method: 'PATCH',
-    body: JSON.stringify({ amount, recordTransaction }),
+    headers,
+    body: JSON.stringify(payload),
   });
 };
 
@@ -760,8 +803,13 @@ export const updateAccount = async (id, account) => {
 };
 
 export const transferAccounts = async (transfer) => {
+  const headers = {};
+  if (transfer?.idempotencyKey) {
+    headers['Idempotency-Key'] = transfer.idempotencyKey;
+  }
   return await apiRequest('/api/accounts/transfer', {
     method: 'POST',
+    headers,
     body: JSON.stringify(transfer),
   });
 };

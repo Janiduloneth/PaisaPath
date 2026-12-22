@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { formatMoney } from '../utils/formatUtils'
 
 const CHART_PALETTE = [
@@ -417,15 +417,42 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }) {
+  const dialogRef = useRef(null)
+  const cancelBtnRef = useRef(null)
+
   useEffect(() => {
     if (!open) return
+    const previousFocus = document.activeElement
+    cancelBtnRef.current?.focus()
+
     const handleKey = (e) => {
       if (e.key === 'Escape' && !busy && onCancel) {
         onCancel()
+        return
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
       }
     }
     document.addEventListener('keydown', handleKey)
-    return () => document.removeEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('keydown', handleKey)
+      if (previousFocus && typeof previousFocus.focus === 'function') {
+        previousFocus.focus()
+      }
+    }
   }, [open, busy, onCancel])
 
   if (!open) return null
@@ -437,6 +464,7 @@ export function ConfirmDialog({
       onClick={() => !busy && onCancel && onCancel()}
     >
       <div
+        ref={dialogRef}
         className="ft-modal-dialog"
         role="alertdialog"
         aria-modal="true"
@@ -448,6 +476,7 @@ export function ConfirmDialog({
         <p id="ft-confirm-desc">{message}</p>
         <div className="ft-modal-actions">
           <button
+            ref={cancelBtnRef}
             type="button"
             className="budget-cancel-button"
             onClick={onCancel}

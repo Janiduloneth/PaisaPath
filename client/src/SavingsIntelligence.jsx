@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   addSavingsPlan,
   updateSavingsPlan,
@@ -6,6 +6,7 @@ import {
   resumeSavingsPlan,
   recordSavingsPlanContribution,
   deleteSavingsPlan,
+  createIdempotencyKey,
 } from './api/api'
 import { formatDisplayDate, getDateKey } from './utils/dateUtils'
 import { ConfirmDialog } from './components/FinTechVisuals'
@@ -29,6 +30,7 @@ function SavingsIntelligence({
   intelligence = null,
   milestoneNotifications = [],
   loading = false,
+  loadError = '',
   onRefreshAll,
   onDismissNotification,
 }) {
@@ -44,10 +46,12 @@ function SavingsIntelligence({
     notes: '',
   })
   const [planError, setPlanError] = useState('')
+  const [planActionError, setPlanActionError] = useState('')
   const [planNotice, setPlanNotice] = useState('')
   const [savingPlan, setSavingPlan] = useState(false)
   const [busyPlanId, setBusyPlanId] = useState(null)
   const [confirmDeletePlan, setConfirmDeletePlan] = useState(null)
+  const contribIdemRef = useRef({ signature: '', key: '' })
 
   const summary = intelligence?.summary || null
   const recommendations = intelligence?.recommendations || []
@@ -144,7 +148,7 @@ function SavingsIntelligence({
 
   const executePlanAction = async (plan, action) => {
     setPlanNotice('')
-    setPlanError('')
+    setPlanActionError('')
     try {
       setBusyPlanId(plan._id)
       if (action === 'pause') {
@@ -154,9 +158,21 @@ function SavingsIntelligence({
         await resumeSavingsPlan(plan._id)
         setPlanNotice(`"${plan.name}" resumed.`)
       } else if (action === 'contribute') {
+        const signature = `${plan._id}:${plan.contributionsCount ?? 0}:${plan.nextContributionDate || ''}`
+        if (
+          contribIdemRef.current.signature !== signature ||
+          !contribIdemRef.current.key
+        ) {
+          contribIdemRef.current = {
+            signature,
+            key: createIdempotencyKey('splan'),
+          }
+        }
         const res = await recordSavingsPlanContribution(plan._id, {
           recordTransaction: true,
+          idempotencyKey: contribIdemRef.current.key,
         })
+        contribIdemRef.current = { signature: '', key: '' }
         setPlanNotice(res.message || 'Contribution recorded.')
       } else if (action === 'delete') {
         await deleteSavingsPlan(plan._id)
@@ -166,7 +182,11 @@ function SavingsIntelligence({
 
       if (onRefreshAll) await onRefreshAll()
     } catch (error) {
-      setPlanError(error.message || 'Action failed.')
+      if (error?.status === 409 && error?.duplicate) {
+        contribIdemRef.current = { signature: '', key: '' }
+        if (onRefreshAll) await onRefreshAll()
+      }
+      setPlanActionError(error.message || 'Action failed.')
     } finally {
       setBusyPlanId(null)
       setConfirmDeletePlan(null)
@@ -183,6 +203,23 @@ function SavingsIntelligence({
 
   return (
     <div className="savings-intelligence-wrapper">
+      {loadError && (
+        <div className="panel budgets-main-panel">
+          <div className="budget-load-error" role="alert">
+            <p className="form-error">{loadError}</p>
+            {onRefreshAll && (
+              <button
+                type="button"
+                className="notification-action-btn"
+                onClick={onRefreshAll}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Persisted Positive Milestone Notifications */}
       {milestoneNotifications.length > 0 && (
         <div className="panel budgets-main-panel">
@@ -346,6 +383,12 @@ function SavingsIntelligence({
           </div>
         )}
 
+        {planActionError && (
+          <p className="form-error" role="alert" style={{ marginBottom: '12px' }}>
+            {planActionError}
+          </p>
+        )}
+
         {showPlanForm && (
           <form className="transaction-form budget-form" onSubmit={handlePlanSubmit}>
             <h3>{editingPlanId ? 'Edit Savings Plan' : 'Create Savings Plan'}</h3>
@@ -438,7 +481,7 @@ function SavingsIntelligence({
               </div>
             </div>
 
-            {planError && <p className="form-error">{planError}</p>}
+            {planError && <p className="form-error" role="alert">{planError}</p>}
 
             <div className="budget-form-actions">
               <button
@@ -557,14 +600,16 @@ function SavingsIntelligence({
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        className="notification-action-btn"
-                        onClick={() => handleEditPlan(plan)}
-                        disabled={isBusy}
-                      >
-                        Edit
-                      </button>
+                      {plan.status !== 'cancelled' && (
+                        <button
+                          type="button"
+                          className="notification-action-btn"
+                          onClick={() => handleEditPlan(plan)}
+                          disabled={isBusy}
+                        >
+                          Edit
+                        </button>
+                      )}
 
                       <button
                         type="button"

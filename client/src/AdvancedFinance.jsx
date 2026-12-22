@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   addAccount,
   updateAccount,
@@ -7,6 +7,7 @@ import {
   addHolding,
   updateHolding,
   deleteHolding,
+  createIdempotencyKey,
 } from './api/api'
 import { formatDisplayDate } from './utils/dateUtils'
 import { formatMoney } from './utils/formatUtils'
@@ -29,10 +30,12 @@ function AdvancedFinance({
   accountsData = null,
   portfolioData = null,
   goals = [],
+  preferredCurrency = 'LKR',
   loading = false,
   loadError = '',
   onRefreshAll,
 }) {
+  const defaultCurrency = CURRENCY_SYMBOLS[preferredCurrency] ? preferredCurrency : 'LKR'
   const [tab, setTab] = useState('accounts')
   const [notice, setNotice] = useState('')
   const [actionError, setActionError] = useState('')
@@ -45,7 +48,7 @@ function AdvancedFinance({
   const [accForm, setAccForm] = useState({
     name: '',
     accountType: 'bank',
-    currency: 'LKR',
+    currency: defaultCurrency,
     balance: '',
     institution: '',
     notes: '',
@@ -64,6 +67,7 @@ function AdvancedFinance({
   })
   const [transferError, setTransferError] = useState('')
   const [transferSaving, setTransferSaving] = useState(false)
+  const transferIdemRef = useRef({ signature: '', key: '' })
 
   // Investment holding form
   const [showHoldingForm, setShowHoldingForm] = useState(false)
@@ -75,13 +79,14 @@ function AdvancedFinance({
     quantity: '',
     averageCost: '',
     currentPrice: '',
-    currency: 'LKR',
+    currency: defaultCurrency,
     notes: '',
   })
   const [holdingError, setHoldingError] = useState('')
   const [holdingSaving, setHoldingSaving] = useState(false)
   const [updatingPriceId, setUpdatingPriceId] = useState(null)
   const [newPriceValue, setNewPriceValue] = useState('')
+  const [savingPrice, setSavingPrice] = useState(false)
 
   const accounts = accountsData?.data || []
   const transfers = accountsData?.transfers || []
@@ -188,10 +193,24 @@ function AdvancedFinance({
       }
     }
 
-    const idempotencyKey =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? `trf_${crypto.randomUUID()}`
-        : `trf_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+    const transferSignature = [
+      transferForm.fromAccountId,
+      transferForm.toAccountId,
+      parsedTransferAmt,
+      needsExchangeRate ? Number(transferForm.exchangeRate) : '',
+      transferForm.notes.trim(),
+    ].join('|')
+
+    if (
+      transferIdemRef.current.signature !== transferSignature ||
+      !transferIdemRef.current.key
+    ) {
+      transferIdemRef.current = {
+        signature: transferSignature,
+        key: createIdempotencyKey('trf'),
+      }
+    }
+    const idempotencyKey = transferIdemRef.current.key
 
     try {
       setTransferSaving(true)
@@ -205,6 +224,7 @@ function AdvancedFinance({
         notes: transferForm.notes.trim(),
         idempotencyKey,
       })
+      transferIdemRef.current = { signature: '', key: '' }
       setNotice(res.message || 'Transfer recorded cleanly.')
       setShowTransferForm(false)
       setTransferForm({
@@ -216,6 +236,10 @@ function AdvancedFinance({
       })
       if (onRefreshAll) await onRefreshAll()
     } catch (error) {
+      if (error?.status === 409 && error?.duplicate) {
+        transferIdemRef.current = { signature: '', key: '' }
+        if (onRefreshAll) await onRefreshAll()
+      }
       setTransferError(error.message || 'Failed to record transfer.')
     } finally {
       setTransferSaving(false)
@@ -323,8 +347,10 @@ function AdvancedFinance({
   }
 
   const handleSaveManualPrice = async (holding) => {
+    if (savingPrice) return
     setActionError('')
     try {
+      setSavingPrice(true)
       await updateHolding(holding._id, {
         currentPrice: newPriceValue === '' ? null : Number(newPriceValue),
       })
@@ -334,6 +360,8 @@ function AdvancedFinance({
       if (onRefreshAll) await onRefreshAll()
     } catch (error) {
       setActionError(error.message || 'Failed to update valuation price.')
+    } finally {
+      setSavingPrice(false)
     }
   }
 
@@ -462,14 +490,24 @@ function AdvancedFinance({
                     type="button"
                     className="budget-cancel-button"
                     onClick={() => {
-                      setShowTransferForm(!showTransferForm)
+                      const nextOpen = !showTransferForm
+                      setShowTransferForm(nextOpen)
                       setTransferError('')
-                      if (!transferForm.fromAccountId && accounts.length >= 2) {
-                        setTransferForm((p) => ({
-                          ...p,
-                          fromAccountId: accounts[0]._id,
-                          toAccountId: accounts[1]._id,
-                        }))
+                      transferIdemRef.current = { signature: '', key: '' }
+                      if (nextOpen && accounts.length >= 2) {
+                        const fromValid = accounts.some(
+                          (a) => a._id === transferForm.fromAccountId
+                        )
+                        const toValid = accounts.some(
+                          (a) => a._id === transferForm.toAccountId
+                        )
+                        if (!fromValid || !toValid || transferForm.fromAccountId === transferForm.toAccountId) {
+                          setTransferForm((p) => ({
+                            ...p,
+                            fromAccountId: accounts[0]._id,
+                            toAccountId: accounts[1]._id,
+                          }))
+                        }
                       }
                     }}
                   >
@@ -625,8 +663,8 @@ function AdvancedFinance({
                       <input
                         id="tr-rate"
                         type="number"
-                        min="0.0001"
-                        step="0.0001"
+                        min="0.000001"
+                        step="any"
                         value={transferForm.exchangeRate}
                         onChange={(e) =>
                           setTransferForm((p) => ({ ...p, exchangeRate: e.target.value }))
@@ -742,11 +780,11 @@ function AdvancedFinance({
                     <span>{code} Portfolio (Valued)</span>
                     <h3>{formatCurrency(bucket.currentValue, code)}</h3>
                     <p>
-                      Cost Basis: {formatCurrency(bucket.costBasis, code)} · Gain/Loss:{' '}
+                      Valued Cost Basis: {formatCurrency(bucket.valuedCostBasis ?? bucket.costBasis, code)} · Gain/Loss:{' '}
                       {bucket.unrealizedGainLoss >= 0 ? '+' : ''}
                       {formatCurrency(bucket.unrealizedGainLoss, code)}
                       {bucket.unpricedHoldingsCount > 0
-                        ? ` · ${bucket.unpricedHoldingsCount} unpriced holding(s) excluded from valued total`
+                        ? ` · Total Cost Basis (incl. ${bucket.unpricedHoldingsCount} unpriced): ${formatCurrency(bucket.costBasis, code)}`
                         : ''}
                     </p>
                   </div>
@@ -946,13 +984,15 @@ function AdvancedFinance({
                         <button
                           type="button"
                           className="notification-action-btn"
+                          disabled={savingPrice}
                           onClick={() => handleSaveManualPrice(h)}
                         >
-                          Save Price
+                          {savingPrice ? 'Saving...' : 'Save Price'}
                         </button>
                         <button
                           type="button"
                           className="notification-action-btn dismiss"
+                          disabled={savingPrice}
                           onClick={() => setUpdatingPriceId(null)}
                         >
                           Cancel

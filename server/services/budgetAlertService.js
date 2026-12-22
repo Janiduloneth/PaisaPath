@@ -397,7 +397,12 @@ export const syncBudgetAlertsCore = async (
 
       if (hasSnapshotChanged) {
         updatesToApply.push({
-          filter: { _id: existing._id, user: userId, isDismissed: false },
+          filter: {
+            _id: existing._id,
+            user: userId,
+            isDismissed: false,
+            spentAmount: existing.spentAmount,
+          },
           set: {
             budgetPeriod: budget.period,
             budgetScope: budget.scope,
@@ -501,7 +506,7 @@ export const syncBudgetAlertsCore = async (
       const updatedNotif = await Notification.findOneAndUpdate(
         upd.filter,
         { $set: upd.set },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (updatedNotif) {
         updatedCount += 1;

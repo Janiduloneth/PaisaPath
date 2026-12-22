@@ -6,14 +6,22 @@ import app, { getAllowedOrigins, parseTrustProxy } from './app.js';
 dotenv.config({ path: new URL('./.env', import.meta.url) });
 
 const isProduction = process.env.NODE_ENV === 'production';
+const PLACEHOLDER_SECRET_PATTERN = /(replace-with|changeme|your-secret|example)/i;
 
-if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 32) {
+const trimmedJwtSecret =
+  typeof process.env.JWT_SECRET === 'string' ? process.env.JWT_SECRET.trim() : '';
+
+if (
+  !trimmedJwtSecret ||
+  trimmedJwtSecret.length < 32 ||
+  (isProduction && PLACEHOLDER_SECRET_PATTERN.test(trimmedJwtSecret))
+) {
   if (isProduction) {
     console.error(
-      'Startup Configuration Error: JWT_SECRET must be set to a strong secret (32+ characters) in production.'
+      'Startup Configuration Error: JWT_SECRET must be set to a strong non-placeholder secret (32+ characters) in production.'
     );
     process.exit(1);
-  } else if (!process.env.JWT_SECRET) {
+  } else if (!trimmedJwtSecret) {
     console.warn('Warning: JWT_SECRET is not set. Protected endpoints will reject requests.');
   }
 }
@@ -24,9 +32,22 @@ if (isProduction && getAllowedOrigins().length === 0) {
   );
 }
 
-const trustProxySetting = parseTrustProxy(process.env.TRUST_PROXY);
+const rawTrustProxy = process.env.TRUST_PROXY;
+const trustProxySetting = parseTrustProxy(rawTrustProxy);
 if (trustProxySetting) {
   app.set('trust proxy', trustProxySetting);
+} else if (
+  rawTrustProxy !== undefined &&
+  String(rawTrustProxy).trim() !== '' &&
+  !['0', 'false'].includes(String(rawTrustProxy).trim().toLowerCase())
+) {
+  console.warn(
+    'Warning: TRUST_PROXY is invalid and was ignored (expected "true" or integer 1–10).'
+  );
+} else if (isProduction) {
+  console.warn(
+    'Warning: TRUST_PROXY is not enabled in production; behind a reverse proxy, per-IP rate limits may share one proxy IP.'
+  );
 }
 
 // Server
@@ -73,6 +94,14 @@ const gracefulShutdown = (signal) => {
 
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled Promise Rejection:', sanitizeMongoMessage(reason));
+  process.exit(1);
+});
+process.on('uncaughtException', (error) => {
+  console.error('Uncaught Exception:', sanitizeMongoMessage(error));
+  process.exit(1);
+});
 
 connectDB()
   .then(() => {

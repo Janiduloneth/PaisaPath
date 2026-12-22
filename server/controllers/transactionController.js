@@ -2,6 +2,7 @@
 import Transaction from '../models/Transaction.js';
 import { syncBudgetAlertsForUser } from '../services/budgetAlertService.js';
 import { processDueRecurringTransactions } from '../services/recurringTransactionService.js';
+import { roundCurrency } from '../utils/currencyUtils.js';
 import { sanitizeLogMessage } from '../utils/logSanitizer.js';
 import { execLean } from '../utils/queryHelpers.js';
 import {
@@ -39,11 +40,18 @@ export const createTransaction = async (req, res) => {
       });
     }
 
-    const parsedAmount = parsePositiveAmount(amount, 'Amount');
+    const parsedAmount = parsePositiveAmount(amount, 'Amount', { min: 0.01 });
     if (parsedAmount.error) {
       return res.status(400).json({
         success: false,
         message: parsedAmount.error,
+      });
+    }
+    const normalizedAmount = roundCurrency(parsedAmount.value);
+    if (normalizedAmount < 0.01) {
+      return res.status(400).json({
+        success: false,
+        message: 'Amount must be at least 0.01.',
       });
     }
 
@@ -91,7 +99,7 @@ export const createTransaction = async (req, res) => {
     const transaction = await Transaction.create({
       user: req.user._id,
       name: parsedName.value,
-      amount: parsedAmount.value,
+      amount: normalizedAmount,
       category: parsedCategory.value,
       type: parsedType.value,
       date: parsedDate.value,
@@ -303,14 +311,23 @@ export const updateTransaction = async (req, res) => {
     }
 
     if (hasOwn(req.body, 'amount')) {
-      const parsedAmount = parsePositiveAmount(req.body.amount, 'Amount');
+      const parsedAmount = parsePositiveAmount(req.body.amount, 'Amount', {
+        min: 0.01,
+      });
       if (parsedAmount.error) {
         return res.status(400).json({
           success: false,
           message: parsedAmount.error,
         });
       }
-      updateFields.amount = parsedAmount.value;
+      const normalizedAmount = roundCurrency(parsedAmount.value);
+      if (normalizedAmount < 0.01) {
+        return res.status(400).json({
+          success: false,
+          message: 'Amount must be at least 0.01.',
+        });
+      }
+      updateFields.amount = normalizedAmount;
     }
 
     if (hasOwn(req.body, 'category')) {
@@ -381,7 +398,7 @@ export const updateTransaction = async (req, res) => {
       },
       { $set: updateFields },
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       }
     );
