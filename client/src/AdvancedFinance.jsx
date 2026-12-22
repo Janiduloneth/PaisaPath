@@ -1087,7 +1087,14 @@ function AdvancedFinance({
                         </span>
                       </div>
 
-                      <div className="progress-track">
+                      <div
+                        className="progress-track"
+                        role="progressbar"
+                        aria-valuenow={Math.round(pct)}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-label={`${goal.name} goal progress`}
+                      >
                         <div
                           className="progress-fill budget-fill-healthy"
                           style={{ width: `${pct}%` }}

@@ -199,7 +199,14 @@ function SpendingInsights({ transactions = [], loading = false, loadError = '' }
                     <span>Rs. {formatAmount(category.amount)}</span>
                   </div>
 
-                  <div className="category-insight-track">
+                  <div
+                    className="category-insight-track"
+                    role="progressbar"
+                    aria-valuenow={Math.round(percentage)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`${category.name} share of monthly expenses`}
+                  >
                     <div
                       className="category-insight-fill"
                       style={{ width: `${percentage}%` }}
@@ -231,7 +238,14 @@ function SpendingInsights({ transactions = [], loading = false, loadError = '' }
               <span>Income</span>
               <strong>Rs. {formatAmount(analytics.totalIncome)}</strong>
             </div>
-            <div className="comparison-track">
+            <div
+              className="comparison-track"
+              role="progressbar"
+              aria-valuenow={analytics.totalIncome > 0 ? 100 : 0}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Monthly income baseline"
+            >
               <div
                 className="comparison-fill income-comparison"
                 style={{
@@ -246,7 +260,20 @@ function SpendingInsights({ transactions = [], loading = false, loadError = '' }
               <span>Expenses</span>
               <strong>Rs. {formatAmount(analytics.totalExpenses)}</strong>
             </div>
-            <div className="comparison-track">
+            <div
+              className="comparison-track"
+              role="progressbar"
+              aria-valuenow={Math.round(
+                analytics.totalIncome > 0
+                  ? Math.min(100, (analytics.totalExpenses / analytics.totalIncome) * 100)
+                  : analytics.totalExpenses > 0
+                    ? 100
+                    : 0
+              )}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Monthly expenses relative to income"
+            >
               <div
                 className="comparison-fill expense-comparison"
                 style={{
@@ -272,7 +299,7 @@ function SpendingInsights({ transactions = [], loading = false, loadError = '' }
             <h3>Smart Spending Insights</h3>
             <p>Helpful observations based on your recorded data.</p>
           </div>
-          <span className="smart-insights-icon">✦</span>
+          <span className="smart-insights-icon" aria-hidden="true">✦</span>
         </div>
 
         {analytics.totalIncome === 0 &&

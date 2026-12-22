@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { formatMoney } from '../utils/formatUtils'
 
 const CHART_PALETTE = [
@@ -103,6 +103,11 @@ export function CashFlowTrendChart({
   const barW = Math.min(20, Math.max(10, slotW * 0.26))
 
   const yTicks = hasAnyValues ? [0, 0.5, 1] : [0]
+  const latestMonth = months[months.length - 1]
+  const latestLabel = latestMonth?.shortLabel || latestMonth?.label || latestMonth?.key || 'latest month'
+  const chartSummary = hasAnyValues
+    ? `${title}. Latest period (${latestLabel}): income ${formatMoney(latestMonth?.income || 0, currency)}, expenses ${formatMoney(latestMonth?.expenses || 0, currency)}.`
+    : `${title}. No income or expense transactions recorded across ${months.length} months.`
 
   return (
     <div className="ft-chart-card">
@@ -129,7 +134,7 @@ export function CashFlowTrendChart({
           viewBox={`0 0 ${width} ${height}`}
           className="ft-svg-chart"
           role="img"
-          aria-label={title}
+          aria-label={chartSummary}
         >
           {yTicks.map((ratio) => {
             const y = padTop + plotH * (1 - ratio)
@@ -313,6 +318,7 @@ export function SpendingDonutChart({ categories = [], currency = 'LKR' }) {
 }
 
 export function NetWorthHistoryChart({ history = [], currency = 'LKR' }) {
+  const gradientUid = useId().replace(/:/g, '')
   if (!Array.isArray(history) || history.length < 2) {
     return null
   }
@@ -348,6 +354,10 @@ export function NetWorthHistoryChart({ history = [], currency = 'LKR' }) {
     .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
     .join(' ')
   const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+  const gradientId = `nwGrad-${gradientUid}`
+  const firstPoint = ordered[0]
+  const lastPoint = ordered[ordered.length - 1]
+  const nwSummary = `Historical net worth trend from ${firstPoint.snapshotDate} (${formatMoney(firstPoint.netWorth, currency)}) to ${lastPoint.snapshotDate} (${formatMoney(lastPoint.netWorth, currency)}) across ${ordered.length} snapshots.`
 
   return (
     <div className="ft-chart-card">
@@ -360,10 +370,10 @@ export function NetWorthHistoryChart({ history = [], currency = 'LKR' }) {
           viewBox={`0 0 ${width} ${height}`}
           className="ft-svg-chart"
           role="img"
-          aria-label="Historical net worth trend"
+          aria-label={nwSummary}
         >
           <defs>
-            <linearGradient id="nwGrad" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#7ee8a5" stopOpacity="0.32" />
               <stop offset="100%" stopColor="#7ee8a5" stopOpacity="0.02" />
             </linearGradient>
@@ -381,7 +391,7 @@ export function NetWorthHistoryChart({ history = [], currency = 'LKR' }) {
           <text x={padL - 8} y={padT + plotH + 4} textAnchor="end" className="ft-axis-text">
             {formatCompact(minVal)}
           </text>
-          <path d={areaPath} fill="url(#nwGrad)" />
+          <path d={areaPath} fill={`url(#${gradientId})`} />
           <path d={linePath} fill="none" stroke="#7ee8a5" strokeWidth="2.5" strokeLinejoin="round" />
           {points.map((p) => (
             <g key={p.item.snapshotDate}>
@@ -417,6 +427,9 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }) {
+  const dialogUid = useId().replace(/:/g, '')
+  const titleId = `ft-confirm-title-${dialogUid}`
+  const descId = `ft-confirm-desc-${dialogUid}`
   const dialogRef = useRef(null)
   const cancelBtnRef = useRef(null)
 
@@ -468,12 +481,12 @@ export function ConfirmDialog({
         className="ft-modal-dialog"
         role="alertdialog"
         aria-modal="true"
-        aria-labelledby="ft-confirm-title"
-        aria-describedby="ft-confirm-desc"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 id="ft-confirm-title">{title}</h3>
-        <p id="ft-confirm-desc">{message}</p>
+        <h3 id={titleId}>{title}</h3>
+        <p id={descId}>{message}</p>
         <div className="ft-modal-actions">
           <button
             ref={cancelBtnRef}

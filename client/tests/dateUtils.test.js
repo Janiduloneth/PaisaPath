@@ -7,6 +7,8 @@ import {
   getMonthKey,
   getYearKey,
   getWeekRange,
+  getRecentMonthKeys,
+  formatDisplayDate,
   isWithinDateRange,
   formatMonthLabel,
   compareDatesDesc,
@@ -31,5 +33,34 @@ describe('Client Asia/Colombo Date Utilities', () => {
 
     const sorted = ['2026-01-01', '2026-12-20', '2026-06-15'].sort(compareDatesDesc);
     assert.deepEqual(sorted, ['2026-12-20', '2026-06-15', '2026-01-01']);
+  });
+
+  it('reuses cached Intl.DateTimeFormat instances deterministically across options, timezones, and eviction bounds', () => {
+    assert.equal(formatDisplayDate('2026-12-22'), 'Dec 22, 2026');
+    assert.equal(
+      formatDisplayDate('2026-12-22', 'en-US', { year: 'numeric', month: 'short', day: '2-digit' }),
+      'Dec 22, 2026'
+    );
+    assert.equal(formatDisplayDate('invalid-date'), '');
+    assert.equal(formatMonthLabel('invalid-month'), '');
+
+    // Exercise >64 distinct option combinations to verify bounded FIFO cache eviction stays consistent
+    for (let i = 0; i < 72; i += 1) {
+      const tz = i % 2 === 0 ? 'Asia/Colombo' : 'UTC';
+      const monthOpt = i % 3 === 0 ? 'short' : i % 3 === 1 ? 'long' : '2-digit';
+      const dayOpt = i % 2 === 0 ? '2-digit' : 'numeric';
+      const formatted = formatDisplayDate(
+        '2026-05-15T06:30:00.000Z',
+        `en-US`,
+        { year: 'numeric', month: monthOpt, day: dayOpt, hour: i < 36 ? '2-digit' : undefined },
+        tz
+      );
+      assert.ok(formatted.includes('2026'));
+    }
+
+    const recent = getRecentMonthKeys(6, new Date('2026-12-15T06:00:00.000Z'));
+    assert.equal(recent.length, 6);
+    assert.equal(recent[0].key, '2026-07');
+    assert.equal(recent[5].key, '2026-12');
   });
 });

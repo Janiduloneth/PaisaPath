@@ -3,6 +3,26 @@ export const DEFAULT_TIME_ZONE = 'Asia/Colombo';
 
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH_KEY_PATTERN = /^\d{4}-\d{2}$/;
+const MAX_FORMATTER_CACHE_SIZE = 64;
+const dateFormatterCache = new Map();
+
+const getCachedDateFormatter = (locale, options) => {
+  const sortedEntries = Object.keys(options)
+    .sort()
+    .map((key) => `${key}:${String(options[key])}`)
+    .join('|');
+  const cacheKey = `${locale}::${sortedEntries}`;
+  let formatter = dateFormatterCache.get(cacheKey);
+  if (!formatter) {
+    if (dateFormatterCache.size >= MAX_FORMATTER_CACHE_SIZE) {
+      const oldestKey = dateFormatterCache.keys().next().value;
+      dateFormatterCache.delete(oldestKey);
+    }
+    formatter = new Intl.DateTimeFormat(locale, options);
+    dateFormatterCache.set(cacheKey, formatter);
+  }
+  return formatter;
+};
 
 // Convert a date into a YYYY-MM-DD key safely
 export const getDateKey = (value, timeZone = DEFAULT_TIME_ZONE) => {
@@ -16,7 +36,7 @@ export const getDateKey = (value, timeZone = DEFAULT_TIME_ZONE) => {
 
   if (Number.isNaN(date.getTime())) return '';
 
-  const parts = new Intl.DateTimeFormat('en-CA', {
+  const parts = getCachedDateFormatter('en-CA', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
@@ -83,7 +103,7 @@ export const formatDisplayDate = (
 
   if (Number.isNaN(date.getTime())) return '';
 
-  return new Intl.DateTimeFormat(locale, {
+  return getCachedDateFormatter(locale, {
     ...options,
     timeZone,
   }).format(date);
@@ -101,7 +121,7 @@ export const formatMonthLabel = (
   const [year, month] = monthKey.split('-').map(Number);
   const date = new Date(Date.UTC(year, month - 1, 1, 12, 0, 0));
 
-  return new Intl.DateTimeFormat(locale, {
+  return getCachedDateFormatter(locale, {
     ...options,
     timeZone,
   }).format(date);

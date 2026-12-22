@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useMemo } from 'react'
+import { lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react'
 import Auth from './Auth'
 import NotificationCenter from './NotificationCenter'
 
@@ -73,6 +73,10 @@ function App() {
   const [showCustomizeDashboard, setShowCustomizeDashboard] = useState(false)
   const [userPreferences, setUserPreferences] = useState(null)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
+  const profileContainerRef = useRef(null)
+  const profileTriggerRef = useRef(null)
+  const budgetsLoadedRef = useRef(false)
+  const recurringLoadedRef = useRef(false)
   const [confirmState, setConfirmState] = useState(null)
   const [confirmBusy, setConfirmBusy] = useState(false)
   const [toast, setToast] = useState(null)
@@ -84,22 +88,25 @@ function App() {
   )
 
   const handleAuthSuccess = () => {
+    budgetsLoadedRef.current = false
+    recurringLoadedRef.current = false
     setLoading(true)
     setGoalsLoading(true)
-    setBudgetsLoading(true)
+    setBudgetsLoading(false)
     setNotificationsLoading(true)
-    setRecurringLoading(true)
+    setRecurringLoading(false)
     setBillsLoading(true)
-    setSavingsIntelLoading(true)
-    setFinancialIntelLoading(true)
-    setAiLoading(true)
-    setAdvancedLoading(true)
+    setSavingsIntelLoading(false)
+    setFinancialIntelLoading(false)
+    setAiLoading(false)
+    setAdvancedLoading(false)
     setTransactionLoadError('')
     setGoalsLoadError('')
     setBudgetsLoadError('')
     setNotificationsLoadError('')
     setRecurringLoadError('')
     setBillsLoadError('')
+    setSavingsIntelLoadError('')
     setFinancialIntelLoadError('')
     setAiLoadError('')
     setAdvancedLoadError('')
@@ -107,6 +114,8 @@ function App() {
   }
 
   const resetSessionState = () => {
+    budgetsLoadedRef.current = false
+    recurringLoadedRef.current = false
     setCurrentUser(null)
     setTransactions([])
     setSavingsGoals([])
@@ -143,6 +152,7 @@ function App() {
     setNotificationsLoadError('')
     setRecurringLoadError('')
     setBillsLoadError('')
+    setSavingsIntelLoadError('')
     setFinancialIntelLoadError('')
     setAiLoadError('')
     setAdvancedLoadError('')
@@ -169,6 +179,8 @@ function App() {
       savedAmount: '0',
       targetDate: '',
       category: 'Other',
+      priority: 'medium',
+      horizon: 'medium_term',
       description: '',
     })
     setAddingMoneyGoalId(null)
@@ -237,11 +249,9 @@ function App() {
   const [transactionLoadError, setTransactionLoadError] = useState('')
   const [goalsLoadError, setGoalsLoadError] = useState('')
 
-  // Budgets State
+  // Budgets State (lazy-loaded when visiting Budgets tab)
   const [budgets, setBudgets] = useState([])
-  const [budgetsLoading, setBudgetsLoading] = useState(() =>
-    Boolean(getToken() && getCurrentUser())
-  )
+  const [budgetsLoading, setBudgetsLoading] = useState(false)
   const [budgetsLoadError, setBudgetsLoadError] = useState('')
 
   // Budget Alerts / Notifications State
@@ -259,12 +269,10 @@ function App() {
   )
   const [notificationsLoadError, setNotificationsLoadError] = useState('')
 
-  // Recurring Transactions State
+  // Recurring Transactions State (lazy-loaded when visiting Recurring tab)
   const [recurringRules, setRecurringRules] = useState([])
   const [recurringSummary, setRecurringSummary] = useState(null)
-  const [recurringLoading, setRecurringLoading] = useState(() =>
-    Boolean(getToken() && getCurrentUser())
-  )
+  const [recurringLoading, setRecurringLoading] = useState(false)
   const [recurringLoadError, setRecurringLoadError] = useState('')
 
   // Bills & Subscriptions State
@@ -275,36 +283,28 @@ function App() {
   )
   const [billsLoadError, setBillsLoadError] = useState('')
 
-  // Phase 3: Savings Plans & Intelligence State
+  // Phase 3: Savings Plans & Intelligence State (lazy-loaded on tab visit)
   const [savingsPlans, setSavingsPlans] = useState([])
   const [savingsIntelligence, setSavingsIntelligence] = useState(null)
-  const [savingsIntelLoading, setSavingsIntelLoading] = useState(() =>
-    Boolean(getToken() && getCurrentUser())
-  )
+  const [savingsIntelLoading, setSavingsIntelLoading] = useState(false)
 
-  // Phase 4: Financial Intelligence, Net Worth & Debt State
+  // Phase 4: Financial Intelligence, Net Worth & Debt State (lazy-loaded on tab visit)
   const [financialIntelligence, setFinancialIntelligence] = useState(null)
   const [netWorthData, setNetWorthData] = useState(null)
   const [debtData, setDebtData] = useState(null)
-  const [financialIntelLoading, setFinancialIntelLoading] = useState(() =>
-    Boolean(getToken() && getCurrentUser())
-  )
+  const [financialIntelLoading, setFinancialIntelLoading] = useState(false)
   const [financialIntelLoadError, setFinancialIntelLoadError] = useState('')
   const [aiLoadError, setAiLoadError] = useState('')
   const [advancedLoadError, setAdvancedLoadError] = useState('')
 
-  // Phase 5: PaisaPath AI State
+  // Phase 5: PaisaPath AI State (lazy-loaded on tab visit)
   const [aiInsights, setAiInsights] = useState(null)
-  const [aiLoading, setAiLoading] = useState(() =>
-    Boolean(getToken() && getCurrentUser())
-  )
+  const [aiLoading, setAiLoading] = useState(false)
 
-  // Phase 7: Accounts & Portfolio State
+  // Phase 7: Accounts & Portfolio State (lazy-loaded on tab visit)
   const [accountsData, setAccountsData] = useState(null)
   const [portfolioData, setPortfolioData] = useState(null)
-  const [advancedLoading, setAdvancedLoading] = useState(() =>
-    Boolean(getToken() && getCurrentUser())
-  )
+  const [advancedLoading, setAdvancedLoading] = useState(false)
 
   // Cent-safe memoized totals & monthly aggregations
   const round2 = (value) => roundMoney(value, 2)
@@ -423,17 +423,34 @@ function App() {
     connectAPI()
   }, [])
 
-  // Keyboard Escape dismissal for mobile navigation drawer and profile menu
+  // Keyboard Escape and click-outside dismissal for mobile navigation drawer and profile menu
   useEffect(() => {
     if (!mobileNavOpen && !showProfileMenu) return
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
+        const wasProfileOpen = showProfileMenu
         setMobileNavOpen(false)
+        setShowProfileMenu(false)
+        if (wasProfileOpen) {
+          profileTriggerRef.current?.focus()
+        }
+      }
+    }
+    const onMouseDown = (event) => {
+      if (
+        showProfileMenu &&
+        profileContainerRef.current &&
+        !profileContainerRef.current.contains(event.target)
+      ) {
         setShowProfileMenu(false)
       }
     }
     document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    document.addEventListener('mousedown', onMouseDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('mousedown', onMouseDown)
+    }
   }, [mobileNavOpen, showProfileMenu])
 
   // Handle Expired Authentication Session
@@ -548,12 +565,15 @@ useEffect(() => {
   const refreshBudgets = async () => {
     if (!getToken()) return
 
-    setBudgetsLoadError('')
-    try {
-      const data = await getBudgets()
-      setBudgets(data)
-    } catch (error) {
-      setBudgetsLoadError(error.message || 'Failed to load budgets.')
+    if (budgetsLoadedRef.current || activePage === 'Budgets') {
+      setBudgetsLoadError('')
+      try {
+        const data = await getBudgets()
+        setBudgets(data)
+        budgetsLoadedRef.current = true
+      } catch (error) {
+        setBudgetsLoadError(error.message || 'Failed to load budgets.')
+      }
     }
 
     await refreshBudgetAlerts()
@@ -562,15 +582,18 @@ useEffect(() => {
   const refreshRecurringAndLinkedData = async () => {
     if (!getToken()) return
 
-    setRecurringLoadError('')
-    try {
-      const result = await getRecurringTransactions()
-      setRecurringRules(result.rules)
-      setRecurringSummary(result.summary)
-    } catch (error) {
-      setRecurringLoadError(
-        error.message || 'Failed to load recurring transactions.'
-      )
+    if (recurringLoadedRef.current || activePage === 'Recurring') {
+      setRecurringLoadError('')
+      try {
+        const result = await getRecurringTransactions()
+        setRecurringRules(result.rules)
+        setRecurringSummary(result.summary)
+        recurringLoadedRef.current = true
+      } catch (error) {
+        setRecurringLoadError(
+          error.message || 'Failed to load recurring transactions.'
+        )
+      }
     }
 
     try {
@@ -700,11 +723,11 @@ useEffect(() => {
     }
   }
 
-  // Load Budgets
+  // Lazy-load Budgets when visiting the Budgets view
   useEffect(() => {
     let isActive = true
 
-    if (!currentUser || !getToken()) {
+    if (!currentUser || !getToken() || activePage !== 'Budgets') {
       return
     }
 
@@ -717,6 +740,7 @@ useEffect(() => {
 
         if (isActive) {
           setBudgets(data)
+          budgetsLoadedRef.current = true
         }
       } catch (error) {
         if (isActive) {
@@ -736,7 +760,7 @@ useEffect(() => {
     return () => {
       isActive = false
     }
-  }, [currentUser])
+  }, [currentUser, activePage])
 
   // Load Notifications (Budget Alerts)
   useEffect(() => {
@@ -776,11 +800,11 @@ useEffect(() => {
     }
   }, [currentUser])
 
-  // Load Recurring Transactions
+  // Lazy-load Recurring Transactions when visiting the Recurring view
   useEffect(() => {
     let isActive = true
 
-    if (!currentUser || !getToken()) {
+    if (!currentUser || !getToken() || activePage !== 'Recurring') {
       return
     }
 
@@ -794,6 +818,7 @@ useEffect(() => {
         if (isActive) {
           setRecurringRules(result.rules)
           setRecurringSummary(result.summary)
+          recurringLoadedRef.current = true
         }
       } catch (error) {
         if (isActive) {
@@ -813,7 +838,7 @@ useEffect(() => {
     return () => {
       isActive = false
     }
-  }, [currentUser])
+  }, [currentUser, activePage])
 
   // Load Bills & Subscriptions
   useEffect(() => {
@@ -1457,22 +1482,35 @@ useEffect(() => {
     return '🐷'
   }
 
-  // Search and Filter Transactions
-  const filteredTransactions = transactions.filter((transaction) => {
-    const matchesSearch = (transaction.name || '')
-      .toLowerCase()
-      .includes(searchTerm.toLowerCase())
+  // Memoized newest-first sorted transactions & filtered transaction list
+  const sortedTransactions = useMemo(
+    () => [...transactions].sort((a, b) => compareDatesDesc(a.date, b.date)),
+    [transactions]
+  )
 
-    const matchesType =
-      filterType === 'all' || transaction.type === filterType
+  const recentOverviewTransactions = useMemo(
+    () => sortedTransactions.slice(0, 5),
+    [sortedTransactions]
+  )
 
-    return matchesSearch && matchesType
-  })
+  const filteredTransactions = useMemo(() => {
+    const normalizedSearch = searchTerm.trim().toLowerCase()
+    return sortedTransactions.filter((transaction) => {
+      const matchesSearch =
+        !normalizedSearch ||
+        (transaction.name || '').toLowerCase().includes(normalizedSearch)
+
+      const matchesType =
+        filterType === 'all' || transaction.type === filterType
+
+      return matchesSearch && matchesType
+    })
+  }, [sortedTransactions, searchTerm, filterType])
 
   // Render Single Transaction
   const renderTransaction = (transaction) => (
     <div className="transaction-row" key={transaction._id}>
-      <div className="transaction-icon">
+      <div className="transaction-icon" aria-hidden="true">
         {getTransactionIcon(transaction.type)}
       </div>
 
@@ -1527,6 +1565,7 @@ useEffect(() => {
         <button
           type="button"
           className="text-button"
+          aria-expanded={showCustomizeDashboard}
           onClick={() => setShowCustomizeDashboard((prev) => !prev)}
         >
           {showCustomizeDashboard ? 'Done Customizing' : '⚙ Customize Dashboard'}
@@ -1712,7 +1751,14 @@ useEffect(() => {
                     <strong>{progress.toFixed(1)}%</strong>
                   </div>
 
-                  <div className="progress-track">
+                  <div
+                    className="progress-track"
+                    role="progressbar"
+                    aria-valuenow={Math.round(progress)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`${goal.name} savings progress`}
+                  >
                     <div
                       className="progress-fill green-fill"
                       style={{ width: `${progress}%` }}
@@ -1765,7 +1811,14 @@ useEffect(() => {
                   <strong>Rs. {formatAmount(amount)}</strong>
                 </div>
 
-                <div className="progress-track">
+                <div
+                  className="progress-track"
+                  role="progressbar"
+                  aria-valuenow={Math.round((amount / maxCategorySpending) * 100)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`${category} relative spending`}
+                >
                   <div
                     className={`progress-fill ${
                       ['orange-fill', 'blue-fill', 'purple-fill'][index % 3]
@@ -1810,21 +1863,18 @@ useEffect(() => {
           </div>
 
           {transactionLoadError ? (
-  <p className="form-error">{transactionLoadError}</p>
+  <p className="form-error" role="alert">{transactionLoadError}</p>
 ) : loading ? (
   <p>Loading transactions...</p>
 ) : transactions.length === 0 ? (
             <p>No transactions found.</p>
           ) : (
-            [...transactions]
-              .sort((a, b) => compareDatesDesc(a.date, b.date))
-              .slice(0, 5)
-              .map(renderTransaction)
+            recentOverviewTransactions.map(renderTransaction)
           )}
         </div>
 
         <div className="panel insight-card">
-          <div className="insight-icon">✦</div>
+          <div className="insight-icon" aria-hidden="true">✦</div>
 
           <span className="insight-label">
             YOUR MONEY, YOUR FUTURE
@@ -1987,12 +2037,14 @@ useEffect(() => {
         <div className="transaction-filters">
           <input
             type="text"
+            aria-label="Search transactions by name"
             placeholder="Search transactions..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
 
           <select
+            aria-label="Filter transactions by type"
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}
           >
@@ -2022,7 +2074,7 @@ useEffect(() => {
 
         <div className="transaction-list">
   {transactionLoadError ? (
-    <p className="form-error">{transactionLoadError}</p>
+    <p className="form-error" role="alert">{transactionLoadError}</p>
   ) : loading ? (
     <p>Loading transactions...</p>
           ) : transactions.length === 0 ? (
@@ -2030,9 +2082,7 @@ useEffect(() => {
           ) : filteredTransactions.length === 0 ? (
             <p>No matching transactions found.</p>
           ) : (
-            [...filteredTransactions]
-              .sort((a, b) => compareDatesDesc(a.date, b.date))
-              .map(renderTransaction)
+            filteredTransactions.map(renderTransaction)
           )}
         </div>
       </div>
@@ -2090,7 +2140,7 @@ useEffect(() => {
         </div>
 
         {savingsMilestoneMessage && (
-          <div className="savings-milestone-notification">
+          <div className="savings-milestone-notification" role="status">
             <p>{savingsMilestoneMessage}</p>
             <button
               type="button"
@@ -2102,7 +2152,7 @@ useEffect(() => {
         )}
 
 {goalsLoadError && (
-  <p className="form-error">{goalsLoadError}</p>
+  <p className="form-error" role="alert">{goalsLoadError}</p>
 )}
 
         {showGoalForm && (
@@ -2267,7 +2317,14 @@ useEffect(() => {
                   <strong>{progress.toFixed(1)}%</strong>
                 </div>
 
-                <div className="progress-track">
+                <div
+                  className="progress-track"
+                  role="progressbar"
+                  aria-valuenow={Math.round(progress)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`${goal.name} savings goal progress`}
+                >
                   <div
                     className="progress-fill green-fill"
                     style={{ width: `${progress}%` }}
@@ -2305,8 +2362,9 @@ useEffect(() => {
                     }}
                   >
                     <div className="form-group">
-                      <label>Amount to add (Rs.)</label>
+                      <label htmlFor={`add-money-${goal._id}`}>Amount to add (Rs.)</label>
                       <input
+                        id={`add-money-${goal._id}`}
                         type="number"
                         min="0.01"
                         step="0.01"
@@ -2446,13 +2504,13 @@ useEffect(() => {
 
         <div className="sidebar-bottom">
           <div className="upgrade-card">
-            <div>✦</div>
+            <div aria-hidden="true">✦</div>
             <h3>Your future starts today.</h3>
             <p>Small savings create big possibilities.</p>
           </div>
 
-          <div className="profile">
-            <div className="avatar">{userInitials}</div>
+          <div className="profile" ref={profileContainerRef}>
+            <div className="avatar" aria-hidden="true">{userInitials}</div>
 
             <div>
               <strong>{userName}</strong>
@@ -2460,6 +2518,7 @@ useEffect(() => {
             </div>
 
             <button
+              ref={profileTriggerRef}
               type="button"
               className="profile-more"
               onClick={() => setShowProfileMenu(!showProfileMenu)}

@@ -392,7 +392,14 @@ function FinancialIntelligence({
                           {comp.score} / {comp.maxScore}
                         </strong>
                       </div>
-                      <div className="progress-track">
+                      <div
+                        className="progress-track"
+                        role="progressbar"
+                        aria-valuenow={Math.round(comp.score)}
+                        aria-valuemin={0}
+                        aria-valuemax={comp.maxScore}
+                        aria-label={`${comp.label} score`}
+                      >
                         <div
                           className="progress-fill budget-fill-healthy"
                           style={{

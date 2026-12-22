@@ -312,7 +312,7 @@ function RecurringTransactions({
         </div>
 
         {statusNotice && (
-          <div className="recurring-notice">
+          <div className="recurring-notice" role="status">
             <span>{statusNotice}</span>
             <button
               type="button"
