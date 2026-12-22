@@ -264,6 +264,7 @@ export const createDebtAccount = async (req, res) => {
     if (parsedApr.error) {
       return res.status(400).json({ success: false, message: parsedApr.error });
     }
+    parsedApr.value = roundDecimal(parsedApr.value, 4);
 
     const parsedMinPayment = parseNonNegativeAmount(
       minimumPayment ?? 0,
@@ -275,6 +276,7 @@ export const createDebtAccount = async (req, res) => {
         message: parsedMinPayment.error,
       });
     }
+    parsedMinPayment.value = roundCurrency(parsedMinPayment.value);
 
     const parsedExtraPayment = parseNonNegativeAmount(
       extraPayment ?? 0,
@@ -286,6 +288,7 @@ export const createDebtAccount = async (req, res) => {
         message: parsedExtraPayment.error,
       });
     }
+    parsedExtraPayment.value = roundCurrency(parsedExtraPayment.value);
 
     const parsedDueDay = parseDueDayOfMonth(dueDayOfMonth, {
       defaultValue: 1,
@@ -453,7 +456,7 @@ export const updateDebtAccount = async (req, res) => {
       if (parsed.error) {
         return res.status(400).json({ success: false, message: parsed.error });
       }
-      updateFields.interestRate = parsed.value;
+      updateFields.interestRate = roundDecimal(parsed.value, 4);
     }
 
     if (hasOwn(req.body, 'minimumPayment')) {
@@ -464,7 +467,7 @@ export const updateDebtAccount = async (req, res) => {
       if (parsed.error) {
         return res.status(400).json({ success: false, message: parsed.error });
       }
-      updateFields.minimumPayment = parsed.value;
+      updateFields.minimumPayment = roundCurrency(parsed.value);
     }
 
     if (hasOwn(req.body, 'extraPayment')) {
@@ -475,7 +478,7 @@ export const updateDebtAccount = async (req, res) => {
       if (parsed.error) {
         return res.status(400).json({ success: false, message: parsed.error });
       }
-      updateFields.extraPayment = parsed.value;
+      updateFields.extraPayment = roundCurrency(parsed.value);
     }
 
     if (hasOwn(req.body, 'dueDayOfMonth')) {

@@ -66,6 +66,7 @@ export const createSavingsGoal = async (req, res) => {
         message: parsedTarget.error,
       });
     }
+    parsedTarget.value = roundCurrency(parsedTarget.value);
 
     const parsedSaved =
       savedAmount === undefined
@@ -77,6 +78,7 @@ export const createSavingsGoal = async (req, res) => {
         message: parsedSaved.error,
       });
     }
+    parsedSaved.value = roundCurrency(parsedSaved.value);
 
     if (parsedSaved.value > parsedTarget.value) {
       return res.status(400).json({
@@ -287,7 +289,7 @@ export const updateSavingsGoal = async (req, res) => {
           message: parsedTarget.error,
         });
       }
-      updateFields.targetAmount = parsedTarget.value;
+      updateFields.targetAmount = roundCurrency(parsedTarget.value);
     }
 
     if (hasOwn(req.body, 'savedAmount')) {
@@ -301,7 +303,7 @@ export const updateSavingsGoal = async (req, res) => {
           message: parsedSaved.error,
         });
       }
-      updateFields.savedAmount = parsedSaved.value;
+      updateFields.savedAmount = roundCurrency(parsedSaved.value);
     }
 
     if (hasOwn(req.body, 'targetDate')) {

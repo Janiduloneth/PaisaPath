@@ -244,6 +244,7 @@ export const createNetWorthItem = async (req, res) => {
     if (parsedValue.error) {
       return res.status(400).json({ success: false, message: parsedValue.error });
     }
+    parsedValue.value = roundCurrency(parsedValue.value);
 
     const normalizedValuationType =
       typeof valuationType === 'string' && valuationType.trim()
@@ -362,7 +363,7 @@ export const updateNetWorthItem = async (req, res) => {
       if (parsed.error) {
         return res.status(400).json({ success: false, message: parsed.error });
       }
-      updateFields.value = parsed.value;
+      updateFields.value = roundCurrency(parsed.value);
       updateFields.lastValuedDate = getColomboTodayKey();
     }
 

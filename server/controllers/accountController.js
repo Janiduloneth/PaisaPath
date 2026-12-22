@@ -11,6 +11,7 @@ import {
   runInMongoTransaction,
 } from '../utils/mongoTransaction.js';
 import {
+  SUPPORTED_CURRENCY_CODES,
   convertWithExplicitRate,
   parseCurrencyCode,
   roundForCurrency,
@@ -158,10 +159,12 @@ export const getAccounts = async (req, res) => {
     const transfersCount =
       typeof countedTransfers === 'number' ? countedTransfers : transfers.length;
 
-    // Group balances by currency so multi-currency totals never mix units silently
-    const balancesByCurrency = {};
+    // Group balances by currency using a null-prototype map so prototype keys never collide
+    const balancesByCurrency = Object.create(null);
     for (const acc of accounts) {
-      const code = acc.currency || 'LKR';
+      const rawCode =
+        typeof acc.currency === 'string' ? acc.currency.trim().toUpperCase() : 'LKR';
+      const code = SUPPORTED_CURRENCY_CODES.includes(rawCode) ? rawCode : 'LKR';
       balancesByCurrency[code] = roundForCurrency(
         (balancesByCurrency[code] || 0) + (Number(acc.balance) || 0),
         code

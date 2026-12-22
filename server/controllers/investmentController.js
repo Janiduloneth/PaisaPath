@@ -1,5 +1,6 @@
 import InvestmentHolding from '../models/InvestmentHolding.js';
 import {
+  SUPPORTED_CURRENCY_CODES,
   parseCurrencyCode,
   roundDecimal,
   roundForCurrency,
@@ -196,11 +197,13 @@ export const getPortfolio = async (req, res) => {
       enrichHolding
     );
 
-    // Aggregate per currency to preserve decimal and currency accuracy
-    const summaryByCurrency = {};
+    // Aggregate per currency using a null-prototype map to preserve decimal accuracy and block prototype collisions
+    const summaryByCurrency = Object.create(null);
     for (const h of holdings) {
-      const code = h.currency || 'LKR';
-      if (!summaryByCurrency[code]) {
+      const rawCode =
+        typeof h.currency === 'string' ? h.currency.trim().toUpperCase() : 'LKR';
+      const code = SUPPORTED_CURRENCY_CODES.includes(rawCode) ? rawCode : 'LKR';
+      if (!Object.prototype.hasOwnProperty.call(summaryByCurrency, code)) {
         summaryByCurrency[code] = {
           costBasis: 0,
           valuedCostBasis: 0,

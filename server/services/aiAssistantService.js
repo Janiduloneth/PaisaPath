@@ -183,16 +183,18 @@ export const buildPersonalizedRecommendations = ({
 
     const limit = roundCurrency(Number(budget.amount) || 0);
     if (limit > 0 && spent > limit) {
-      const label =
-        budget.scope === 'overall' ? 'overall' : budget.category;
       const recId = `budget-over-${String(budget._id)}`;
-      recommendations.push({
-        id: recId,
-        category: 'Budgets',
-        title: `Rebalance your ${budget.period} ${label} budget`,
-        message: `Recorded spending (${formatRs(spent)}) is ${formatRs(roundCurrency(spent - limit))} above your ${formatRs(limit)} target for ${range.label}.`,
-        whyThisAppears: `Shown because your ${budget.period} ${label} budget is currently at ${roundPercent((spent / limit) * 100)}% usage.`,
-      });
+      if (!dismissedSet.has(recId)) {
+        const label =
+          budget.scope === 'overall' ? 'overall' : budget.category;
+        recommendations.push({
+          id: recId,
+          category: 'Budgets',
+          title: `Rebalance your ${budget.period} ${label} budget`,
+          message: `Recorded spending (${formatRs(spent)}) is ${formatRs(roundCurrency(spent - limit))} above your ${formatRs(limit)} target for ${range.label}.`,
+          whyThisAppears: `Shown because your ${budget.period} ${label} budget is currently at ${roundPercent((spent / limit) * 100)}% usage.`,
+        });
+      }
     }
   }
 
@@ -200,12 +202,13 @@ export const buildPersonalizedRecommendations = ({
   const overdueBills = bills
     .map(toPlain)
     .filter((b) => b.status !== 'paid' && b.dueDate < todayKey);
-  if (overdueBills.length > 0) {
+  const overdueRecId = `overdue-bills-${overdueBills.length}`;
+  if (overdueBills.length > 0 && !dismissedSet.has(overdueRecId)) {
     const totalOverdue = roundCurrency(
       overdueBills.reduce((s, b) => s + (Number(b.amount) || 0), 0)
     );
     recommendations.push({
-      id: `overdue-bills-${overdueBills.length}`,
+      id: overdueRecId,
       category: 'Bills',
       title: `Review ${overdueBills.length} overdue bill${overdueBills.length === 1 ? '' : 's'} (${formatRs(totalOverdue)})`,
       message: `Checking off overdue bills keeps your monthly commitments accurate and avoids late fees.`,
